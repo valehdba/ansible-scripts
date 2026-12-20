@@ -1,0 +1,21 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Reload udev
+  ansible.builtin.shell: udevadm control --reload && udevadm trigger --subsystem-match=block --action=change
+  changed_when: true
+
+# On the first run the service is started by service.yml; restart/reload only apply to an existing cluster.
+- name: Restart PostgreSQL
+  ansible.builtin.systemd:
+    name: "{{ pg_service_name }}"
+    state: restarted
+  when: pg_allow_restart and pg_version_stat.stat.exists
+
+- name: Reload PostgreSQL
+  ansible.builtin.systemd:
+    name: "{{ pg_service_name }}"
+    state: reloaded
+  when: pg_version_stat.stat.exists

@@ -1,0 +1,26 @@
+---
+# Hostname, domain name and /etc/hosts. Opt-in: pg_manage_hostname=true.
+# NOTE: on cloud images set preserve_hostname: true in cloud-init or it may revert the hostname.
+- name: Assert hostname variables
+  ansible.builtin.assert:
+    that:
+      - pg_hostname is defined
+      - pg_hostname is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')
+      - pg_domain == '' or pg_domain is match('^([a-z0-9-]+\.)+[a-z]{2,}$')
+    fail_msg: "pg_hostname must be a short lowercase RFC-1123 label; pg_domain a valid DNS domain (or empty)."
+
+- name: Set static hostname
+  ansible.builtin.hostname:
+    name: "{{ pg_hostname }}"
+    use: systemd
+
+- name: Manage /etc/hosts block
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} ANSIBLE MANAGED (postgresql role)"
+    backup: true
+    block: |
+      {{ pg_host_ip }} {{ pg_hostname_fqdn }} {{ pg_hostname }}
+      {% for e in pg_hosts_entries %}
+      {{ e.ip }} {{ e.names | join(' ') }}
+      {% endfor %}

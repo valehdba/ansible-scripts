@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Managed by Ansible. Dumps roles/tablespaces (globals only) - NOT a data backup.
+set -euo pipefail
+umask 077
+
+BACKUP_DIR="{{ pg_backup_dir }}"
+RETENTION_DAYS="{{ pg_backup_retention_days }}"
+STAMP="$(date +%Y%m%d_%H%M%S)"
+TARGET="${BACKUP_DIR}/globals_${STAMP}.sql.gz"
+
+"{{ pg_bin_dir }}/pg_dumpall" -p {{ pg_port }} --globals-only | gzip -9 > "${TARGET}.tmp"
+mv "${TARGET}.tmp" "${TARGET}"
+
+# Retention: remove only this script's own old globals dumps
+find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'globals_*.sql.gz' -mtime +"${RETENTION_DAYS}" -delete

@@ -1,0 +1,63 @@
+---
+- name: Load OS-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  tags: always
+
+- name: Rollback (only with --tags rollback)
+  ansible.builtin.import_tasks: rollback.yml
+  tags: [never, rollback]
+
+- name: Pre-flight checks
+  ansible.builtin.import_tasks: preflight.yml
+  when: "'rollback' not in ansible_run_tags"
+  tags: [always]
+
+- name: Calculate memory-dependent parameters
+  ansible.builtin.import_tasks: calc.yml
+  when: "'rollback' not in ansible_run_tags"
+  tags: [always]
+
+- name: Hostname, domain and /etc/hosts
+  ansible.builtin.import_tasks: hostname.yml
+  when: pg_manage_hostname
+  tags: [hostname]
+
+- name: Configure package repository
+  ansible.builtin.include_tasks: "repo_{{ ansible_os_family }}.yml"
+
+- name: Install packages
+  ansible.builtin.import_tasks: packages.yml
+
+- name: postgres user environment (.bash_profile)
+  ansible.builtin.import_tasks: env.yml
+  when: pg_manage_env
+  tags: [env]
+
+- name: OS tuning (sysctl, THP, huge pages, limits, I/O scheduler)
+  ansible.builtin.import_tasks: os_tuning.yml
+  tags: [os_tuning]
+
+- name: SELinux and firewall
+  ansible.builtin.import_tasks: security.yml
+  tags: [security]
+
+- name: Initialise cluster
+  ansible.builtin.import_tasks: initdb.yml
+  tags: [initdb]
+
+- name: PostgreSQL configuration
+  ansible.builtin.import_tasks: configure.yml
+  tags: [configure]
+
+- name: Shell aliases
+  ansible.builtin.import_tasks: aliases.yml
+  when: pg_manage_aliases
+  tags: [aliases]
+
+- name: Service and post-install
+  ansible.builtin.import_tasks: service.yml
+  tags: [service]
+
+- name: Log rotation and globals backup
+  ansible.builtin.import_tasks: ops.yml
+  tags: [ops]

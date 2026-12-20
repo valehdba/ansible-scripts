@@ -1,0 +1,22 @@
+# Managed by Ansible - do not edit by hand (role: postgresql).
+# TYPE  DATABASE        USER            ADDRESS                 METHOD
+
+# Local (unix socket) access via OS identity
+local   all             postgres                                peer
+local   all             all                                     peer
+
+# Loopback
+host    all             all             127.0.0.1/32            scram-sha-256
+host    all             all             ::1/128                 scram-sha-256
+
+# Replication (local only; add remote rules via pg_hba_extra)
+local   replication     all                                     peer
+host    replication     all             127.0.0.1/32            scram-sha-256
+host    replication     all             ::1/128                 scram-sha-256
+{% for cidr in pg_allowed_cidrs %}
+
+host    all             all             {{ cidr }}    scram-sha-256
+{% endfor %}
+{% for r in pg_hba_extra %}
+{{ r.type | default('host') }}    {{ r.database | default('all') }}    {{ r.user | default('all') }}    {{ r.address | default('') }}    {{ r.method | default('scram-sha-256') }}
+{% endfor %}

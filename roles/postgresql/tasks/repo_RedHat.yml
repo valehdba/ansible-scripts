@@ -1,0 +1,19 @@
+---
+- name: Import PGDG GPG key
+  ansible.builtin.rpm_key:
+    key: https://download.postgresql.org/pub/repos/yum/keys/PGDG-RPM-GPG-KEY-RHEL
+    state: present
+
+- name: Install PGDG repository package
+  ansible.builtin.dnf:
+    name: "https://download.postgresql.org/pub/repos/yum/reporpms/EL-{{ ansible_distribution_major_version }}-{{ ansible_architecture }}/pgdg-redhat-repo-latest.noarch.rpm"
+    state: present
+    disable_gpg_check: true   # bootstrap rpm only; repo packages are GPG-verified (key imported above)
+
+- name: Disable distro postgresql module stream
+  ansible.builtin.command: dnf -qy module disable postgresql
+  register: pg_module_disable
+  changed_when: "'Disabling modules' in pg_module_disable.stdout or 'Disabling module' in pg_module_disable.stdout"
+  failed_when: false
+  check_mode: false
+  when: ansible_distribution_major_version | int >= 8

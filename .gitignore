@@ -1,0 +1,9 @@
+*.retry
+*.vault
+vault_pass*
+.vault_pass*
+secrets.yml
+*.pem
+*.key
+.env
+inventories/*/group_vars/*vault*

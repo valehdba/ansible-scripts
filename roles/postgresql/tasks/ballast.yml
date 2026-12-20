@@ -1,0 +1,48 @@
+---
+# Emergency reserve: a 1GB file to delete when the filesystem fills up.
+# Not recreated unless the filesystem has > 3x its size free, so a re-run can never refill a full disk.
+- name: Check ballast file {{ ballast_path }}
+  ansible.builtin.stat:
+    path: "{{ ballast_path }}"
+  register: pg_ballast_stat
+
+- name: Free space on the filesystem (bytes)
+  ansible.builtin.shell: |
+    set -o pipefail
+    df --output=avail -B1 "{{ ballast_path | dirname }}" | tail -1 | tr -d ' '
+  args:
+    executable: /bin/bash
+  register: pg_ballast_avail
+  changed_when: false
+  check_mode: false
+  when: not pg_ballast_stat.stat.exists
+
+- name: Create ballast file
+  when:
+    - not pg_ballast_stat.stat.exists
+    - (pg_ballast_avail.stdout | int) > (pg_ballast_size_mb | int) * 1048576 * 3
+  block:
+    - name: Preallocate with fallocate
+      ansible.builtin.command: "fallocate -l {{ pg_ballast_size_mb }}M {{ ballast_path }}"
+      args:
+        creates: "{{ ballast_path }}"
+  rescue:
+    - name: Fallback to dd (filesystems without fallocate support, e.g. ZFS)
+      ansible.builtin.command: "dd if=/dev/zero of={{ ballast_path }} bs=1M count={{ pg_ballast_size_mb }}"
+      args:
+        creates: "{{ ballast_path }}"
+
+- name: Set ballast file ownership
+  ansible.builtin.file:
+    path: "{{ ballast_path }}"
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  when: pg_ballast_stat.stat.exists or (pg_ballast_avail.stdout | default('0') | int) > (pg_ballast_size_mb | int) * 1048576 * 3
+
+- name: Warn when creation was skipped for lack of space
+  ansible.builtin.debug:
+    msg: "Ballast {{ ballast_path }} not created: less than 3x {{ pg_ballast_size_mb }}MB free."
+  when:
+    - not pg_ballast_stat.stat.exists
+    - (pg_ballast_avail.stdout | default('0') | int) <= (pg_ballast_size_mb | int) * 1048576 * 3

@@ -1,0 +1,51 @@
+---
+- name: Assert supported OS and parameters
+  ansible.builtin.assert:
+    that:
+      - ansible_os_family in ['RedHat', 'Debian']
+      - pg_version | int >= 14
+      - pg_data_dir is match('^/.+')
+      - pg_data_dir not in ['/', '/var', '/var/lib', '/home', '/root']
+      - pg_wal_dir == '' or pg_wal_dir is match('^/.+')
+      - pg_port | int > 0
+      - pg_max_connections | int >= 10
+      - pg_params_override.password_encryption | default('scram-sha-256') != 'md5'
+      - (pg_hba_extra | selectattr('method', 'equalto', 'trust') | list | length) == 0
+    fail_msg: "Unsupported OS or invalid/unsafe variable value (see role defaults)."
+
+- name: Stat data directory
+  ansible.builtin.stat:
+    path: "{{ pg_data_dir }}"
+  register: pg_data_stat
+
+- name: Stat PG_VERSION in data directory
+  ansible.builtin.stat:
+    path: "{{ pg_data_dir }}/PG_VERSION"
+  register: pg_version_stat
+
+- name: List data directory content
+  ansible.builtin.find:
+    paths: "{{ pg_data_dir }}"
+    hidden: true
+    file_type: any
+    excludes: ["lost+found"]
+  register: pg_data_content
+  when: pg_data_stat.stat.exists and pg_data_stat.stat.isdir
+
+- name: Refuse to touch a non-empty directory that is not a PostgreSQL cluster
+  ansible.builtin.assert:
+    that:
+      - not (pg_data_content.matched | default(0) | int > 0 and not pg_version_stat.stat.exists)
+    fail_msg: "{{ pg_data_dir }} is not empty and has no PG_VERSION. Refusing to continue; nothing was changed."
+
+- name: Read existing cluster major version
+  ansible.builtin.slurp:
+    src: "{{ pg_data_dir }}/PG_VERSION"
+  register: pg_existing_version
+  when: pg_version_stat.stat.exists
+
+- name: Refuse to reuse a cluster of a different major version
+  ansible.builtin.assert:
+    that: (pg_existing_version.content | b64decode | trim) == (pg_version | string)
+    fail_msg: "Existing cluster is v{{ pg_existing_version.content | b64decode | trim }}, requested v{{ pg_version }}. Use pg_upgrade; this role does not upgrade."
+  when: pg_version_stat.stat.exists

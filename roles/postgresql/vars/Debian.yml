@@ -1,0 +1,15 @@
+---
+pg_cluster_name: main
+pg_bin_dir: "/usr/lib/postgresql/{{ pg_version }}/bin"
+pg_conf_dir: "/etc/postgresql/{{ pg_version }}/{{ pg_cluster_name }}"
+pg_confd_dir: "{{ pg_conf_dir }}/conf.d"
+pg_hba_file: "{{ pg_conf_dir }}/pg_hba.conf"
+pg_main_conf: "{{ pg_conf_dir }}/postgresql.conf"
+pg_service_name: "postgresql@{{ pg_version }}-{{ pg_cluster_name }}"
+pg_override_dir: "/etc/systemd/system/postgresql@.service.d"
+pg_pkg_suffix: "{{ '=' ~ pg_package_version ~ '*' if pg_package_version else '' }}"
+pg_packages:
+  - "postgresql-{{ pg_version }}{{ pg_pkg_suffix }}"
+  - "postgresql-client-{{ pg_version }}{{ pg_pkg_suffix }}"
+pg_prereq_packages: [cron, logrotate, locales, acl, ca-certificates, gnupg]
+pg_cron_package: "postgresql-{{ pg_version }}-cron"

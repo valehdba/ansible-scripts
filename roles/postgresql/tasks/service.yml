@@ -1,0 +1,72 @@
+---
+- name: Apply pending systemd/config handlers before (re)starting
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start PostgreSQL
+  ansible.builtin.systemd:
+    name: "{{ pg_service_name }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for PostgreSQL to accept connections
+  ansible.builtin.wait_for:
+    port: "{{ pg_port | int }}"
+    host: 127.0.0.1
+    timeout: 60
+  when: pg_listen_addresses in ['localhost', '*', '127.0.0.1'] or '127.0.0.1' in pg_listen_addresses
+
+- name: Create extensions
+  ansible.builtin.command:
+    argv: [ "{{ pg_bin_dir }}/psql", "-p", "{{ pg_port | string }}", "-d", "{{ item.1 }}", "-qAtc",
+            "CREATE EXTENSION IF NOT EXISTS {{ item.0 }}" ]
+  become_user: postgres
+  changed_when: false
+  check_mode: false
+  loop: "{{ pg_extensions | product(pg_extension_databases) | list }}"
+  loop_control:
+    label: "{{ item.0 }} @ {{ item.1 }}"
+  when: item.0 != 'pg_stat_statements' or 'pg_stat_statements' in pg_shared_preload_libraries
+
+# pg_cron cannot live in template1: it is created only in cron.database_name.
+- name: Create pg_cron extension in {{ pg_cron_database }}
+  ansible.builtin.command:
+    argv: [ "{{ pg_bin_dir }}/psql", "-p", "{{ pg_port | string }}", "-d", "{{ pg_cron_database }}", "-qAtc",
+            "CREATE EXTENSION IF NOT EXISTS pg_cron" ]
+  become_user: postgres
+  changed_when: false
+  check_mode: false
+  when: "'pg_cron' in pg_shared_preload_libraries"
+
+# ---- version consistency -----------------------------------------------------------------
+- name: Verify extensions are available for this server version
+  ansible.builtin.command:
+    argv: [ "{{ pg_bin_dir }}/psql", "-p", "{{ pg_port | string }}", "-d", postgres, "-qAtc",
+            "SELECT name FROM pg_available_extensions WHERE name = ANY('{ {{ (pg_extensions + (['pg_cron'] if 'pg_cron' in pg_shared_preload_libraries else [])) | unique | join(',') }} }') ORDER BY 1" ]
+  become_user: postgres
+  register: pg_ext_available
+  changed_when: false
+  check_mode: false
+
+- name: Assert every requested extension matches PostgreSQL {{ pg_version }}
+  ansible.builtin.assert:
+    that: (pg_ext_available.stdout_lines | sort) == ((pg_extensions + (['pg_cron'] if 'pg_cron' in pg_shared_preload_libraries else [])) | unique | sort)
+    fail_msg: >-
+      Missing for PostgreSQL {{ pg_version }}:
+      {{ ((pg_extensions + ['pg_cron']) | unique | difference(pg_ext_available.stdout_lines)) | join(', ') }}
+  when: not ansible_check_mode
+
+# After a minor/package update the shared library is newer than the SQL objects; sync them.
+- name: Update extensions to the version shipped with this server
+  ansible.builtin.command:
+    argv: [ "{{ pg_bin_dir }}/psql", "-p", "{{ pg_port | string }}", "-d", "{{ item.1 }}", "-qAtc",
+            "ALTER EXTENSION {{ item.0 }} UPDATE" ]
+  become_user: postgres
+  changed_when: false
+  check_mode: false
+  loop: >-
+    {{ pg_extensions | product(pg_extension_databases) | list
+       + ([['pg_cron', pg_cron_database]] if 'pg_cron' in pg_shared_preload_libraries else []) }}
+  loop_control:
+    label: "{{ item.0 }} @ {{ item.1 }}"
+  when: item.0 != 'pg_stat_statements' or 'pg_stat_statements' in pg_shared_preload_libraries

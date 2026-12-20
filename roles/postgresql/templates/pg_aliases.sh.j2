@@ -1,0 +1,33 @@
+# --- shell ------------------------------------------------------------------
+alias bashedit='vi ~/.bashrc'
+alias basrelload='source ~/.bashrc'
+alias bashreload='source ~/.bashrc'
+alias egrep='egrep --color=auto'
+alias fgrep='fgrep --color=auto'
+alias grep='grep --color=auto'
+alias l='ls -CF'
+alias la='ls -A'
+alias ll='ls -alF'
+alias ls='ls --color=auto'
+alias s='su - postgres'
+alias sql='sudo -iu postgres psql'
+
+# --- PostgreSQL {{ pg_version }} ({{ ansible_os_family }}) -----------------------------------
+alias alert='tail -100f {{ pg_log_dir }}/postgresql.log'
+alias hbaedit='vi {{ pg_hba_file }}'
+alias pgedit='vi {{ pg_confd_dir }}/{{ pg_manual_conf_name }}'
+alias pgreload='systemctl reload {{ pg_service_name }}.service'
+alias pgrestart='systemctl restart {{ pg_service_name }}.service'
+alias pgstart='systemctl start {{ pg_service_name }}.service'
+alias pgstatus='systemctl status {{ pg_service_name }}.service'
+alias pgstop='systemctl stop {{ pg_service_name }}.service'
+
+alias dbsize='psql -U postgres -d postgres -h 127.0.0.1 -p {{ pg_port }} -c "SELECT datname AS database_name, pg_size_pretty(pg_database_size(datname)) AS size FROM pg_database;"'
+alias se='psql -U postgres -d postgres -h 127.0.0.1 -p {{ pg_port }} -c "SELECT pid,datname,usename,state,application_name,client_addr,client_port,query FROM pg_stat_activity ORDER BY 1,2;"'
+alias sec='psql -U postgres -d postgres -h 127.0.0.1 -p {{ pg_port }} -c "SELECT datname,usename,state,count(*) FROM pg_stat_activity GROUP BY datname,usename,state ORDER BY 1,2;"'
+
+# usage: killsess <pid>   (a plain alias cannot take an argument)
+killsess() {
+  [[ "${1:-}" =~ ^[0-9]+$ ]] || { echo "usage: killsess <pid>" >&2; return 1; }
+  psql -U postgres -d postgres -h 127.0.0.1 -p {{ pg_port }} -c "SELECT pg_terminate_backend(${1});"
+}

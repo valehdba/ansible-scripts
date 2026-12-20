@@ -1,0 +1,5 @@
+# Managed by Ansible (role: postgresql) - group: {{ item.key }}. Do not edit by hand.
+# postgresql.conf is untouched; later files in conf.d/ win over earlier ones.
+{% for key, value in item.value.params.items() %}
+{{ key }} = '{{ value | string | replace("'", "''") }}'
+{% endfor %}

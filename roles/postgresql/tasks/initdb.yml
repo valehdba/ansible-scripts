@@ -1,0 +1,55 @@
+---
+- name: Create data directory
+  ansible.builtin.file:
+    path: "{{ pg_data_dir }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0700"
+
+- name: Create WAL directory
+  ansible.builtin.file:
+    path: "{{ pg_wal_dir }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0700"
+  when: pg_wal_dir != ''
+
+- name: Apply SELinux contexts to data/WAL directories
+  ansible.builtin.command: "restorecon -R {{ item }}"
+  loop: "{{ [pg_data_dir] + ([pg_wal_dir] if pg_wal_dir != '' else []) }}"
+  changed_when: false
+  when:
+    - pg_manage_selinux
+    - ansible_os_family == 'RedHat'
+    - ansible_selinux.status | default('disabled') == 'enabled'
+
+- name: Build initdb arguments
+  ansible.builtin.set_fact:
+    pg_initdb_args: >-
+      {{ ['--encoding=' ~ pg_encoding,
+          '--locale=' ~ pg_locale,
+          '--auth-local=peer',
+          '--auth-host=scram-sha-256']
+         + (['--data-checksums'] if pg_data_checksums else [])
+         + (['--waldir=' ~ pg_wal_dir] if pg_wal_dir != '' else []) }}
+
+- name: Initialise cluster with initdb (RHEL family)
+  ansible.builtin.command:
+    argv: "{{ [pg_bin_dir ~ '/initdb', '-D', pg_data_dir] + pg_initdb_args }}"
+    creates: "{{ pg_data_dir }}/PG_VERSION"
+  become_user: postgres
+  when: ansible_os_family == 'RedHat'
+
+- name: Initialise cluster with pg_createcluster (Debian family)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['pg_createcluster', pg_version | string, pg_cluster_name,
+          '-d', pg_data_dir, '--port=' ~ pg_port,
+          '--locale=' ~ pg_locale, '-e', pg_encoding, '--']
+         + (['--data-checksums'] if pg_data_checksums else [])
+         + ['--auth-local=peer', '--auth-host=scram-sha-256']
+         + (['--waldir=' ~ pg_wal_dir] if pg_wal_dir != '' else []) }}
+    creates: "{{ pg_data_dir }}/PG_VERSION"
+  when: ansible_os_family == 'Debian'

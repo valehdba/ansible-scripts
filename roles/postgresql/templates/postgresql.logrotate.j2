@@ -1,0 +1,14 @@
+# Managed by Ansible
+{{ pg_log_dir }}/*.log {
+    daily
+    rotate {{ pg_logrotate_days }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0600 postgres postgres
+    sharedscripts
+    postrotate
+        /usr/sbin/runuser -u postgres -- {{ pg_bin_dir }}/psql -p {{ pg_port }} -d postgres -qAtc "SELECT pg_rotate_logfile()" >/dev/null 2>&1 || true
+    endscript
+}

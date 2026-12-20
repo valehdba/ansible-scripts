@@ -1,0 +1,83 @@
+---
+- name: Kernel sysctl settings
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value | string }}"
+    sysctl_file: /etc/sysctl.d/30-postgresql.conf
+    sysctl_set: true
+    state: present
+    reload: true
+  loop: "{{ pg_sysctl | dict2items }}"
+  vars:
+    pg_sysctl: >-
+      {{ {
+        'vm.swappiness': pg_vm_swappiness,
+        'vm.overcommit_memory': pg_vm_overcommit_memory,
+        'vm.overcommit_ratio': pg_vm_overcommit_ratio,
+        'vm.dirty_background_bytes': pg_vm_dirty_background_bytes,
+        'vm.dirty_bytes': pg_vm_dirty_bytes
+      } | combine({'vm.nr_hugepages': pg_calc_nr_hugepages} if pg_hugepages_enable else {}) }}
+  when: pg_tune_sysctl
+
+- name: Disable transparent huge pages at boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/disable-thp.service
+    content: |
+      # Managed by Ansible
+      [Unit]
+      Description=Disable Transparent Huge Pages (PostgreSQL)
+      DefaultDependencies=no
+      After=sysinit.target local-fs.target
+      Before=basic.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/sh -c 'echo never > /sys/kernel/mm/transparent_hugepage/enabled; echo never > /sys/kernel/mm/transparent_hugepage/defrag'
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=basic.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  when: pg_hugepages_enable
+
+- name: Apply systemd unit changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start THP-disable unit
+  ansible.builtin.systemd:
+    name: disable-thp.service
+    enabled: true
+    state: started
+  when: pg_hugepages_enable
+
+- name: Resource limits for the postgres user
+  ansible.builtin.copy:
+    dest: /etc/security/limits.d/30-postgresql.conf
+    content: |
+      # Managed by Ansible
+      postgres soft nofile  {{ pg_limit_nofile }}
+      postgres hard nofile  {{ pg_limit_nofile }}
+      postgres soft nproc   {{ pg_limit_nproc }}
+      postgres hard nproc   {{ pg_limit_nproc }}
+      postgres soft memlock unlimited
+      postgres hard memlock unlimited
+    owner: root
+    group: root
+    mode: "0644"
+  when: pg_tune_limits
+
+- name: I/O scheduler udev rule (SSD/NVMe)
+  ansible.builtin.copy:
+    dest: /etc/udev/rules.d/60-postgresql-io.rules
+    content: |
+      # Managed by Ansible
+      ACTION=="add|change", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{queue/scheduler}="none"
+      ACTION=="add|change", KERNEL=="sd[a-z]|vd[a-z]", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload udev
+  when: pg_tune_io_scheduler

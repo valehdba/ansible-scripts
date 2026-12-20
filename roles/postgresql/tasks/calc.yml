@@ -1,0 +1,20 @@
+---
+- name: Compute memory-dependent parameters
+  ansible.builtin.set_fact:
+    pg_calc_shared_buffers_mb: >-
+      {{ (pg_shared_buffers_mb | int) if (pg_shared_buffers_mb | int) > 0
+         else ((ansible_memtotal_mb | int) * 0.25) | int }}
+    pg_calc_effective_cache_size_mb: >-
+      {{ (pg_effective_cache_size_mb | int) if (pg_effective_cache_size_mb | int) > 0
+         else ((ansible_memtotal_mb | int) * 0.75) | int }}
+    pg_calc_maintenance_work_mem_mb: >-
+      {{ (pg_maintenance_work_mem_mb | int) if (pg_maintenance_work_mem_mb | int) > 0
+         else [((ansible_memtotal_mb | int) / 16) | int, 2048] | min }}
+
+- name: Compute work_mem and huge pages
+  ansible.builtin.set_fact:
+    pg_calc_work_mem_mb: >-
+      {{ (pg_work_mem_mb | int) if (pg_work_mem_mb | int) > 0
+         else [(((ansible_memtotal_mb | int) - (pg_calc_shared_buffers_mb | int))
+                / ((pg_max_connections | int) * 3)) | int, 4] | max }}
+    pg_calc_nr_hugepages: "{{ ((pg_calc_shared_buffers_mb | int) * (pg_hugepages_margin | float) / 2) | round(0, 'ceil') | int }}"

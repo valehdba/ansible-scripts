@@ -1,0 +1,30 @@
+# ansible-scripts
+
+## PostgreSQL install (`roles/postgresql`)
+
+Targets RHEL family (8/9) and Debian/Ubuntu, PG >= 14, PGDG repositories.
+
+```bash
+ansible-galaxy collection install -r requirements.yml
+
+# dry run
+ansible-playbook playbooks/postgresql_install.yml --check --diff \
+  -e pg_version=16 -e pg_data_dir=/pgdata/16/data
+
+# install
+ansible-playbook playbooks/postgresql_install.yml \
+  -e pg_version=16 -e pg_data_dir=/pgdata/16/data \
+  -e '{"pg_allowed_cidrs":["10.0.0.0/24"],"pg_listen_addresses":"*"}'
+
+# rollback (stops service, removes tuning files; data dir untouched)
+ansible-playbook playbooks/postgresql_install.yml --tags rollback
+```
+
+All variables are documented in `roles/postgresql/defaults/main.yml`.
+Override any parameter with `pg_params_override` (written to `conf.d/99-ansible-overrides.conf`); defaults live in `pg_param_groups` (one `conf.d/NN-ansible-<group>.conf` each). `postgresql.conf` is not edited, except one `include_dir` line on RHEL.
+Hostname (opt-in): `-e pg_manage_hostname=true -e pg_hostname=pg-dev-01 -e pg_domain=postgresql.az`; extra peers via `pg_hosts_entries`.
+Tags: `hostname`, `env`, `aliases`, `os_tuning`, `security`, `initdb`, `configure`, `service`, `ops`, `rollback`.
+
+Notes
+- The role refuses to run `initdb` in a non-empty directory and never upgrades a cluster of another major version.
+- No passwords are set or stored; set the `postgres` password / app roles separately (Vault or env).

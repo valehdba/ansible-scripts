@@ -1,0 +1,76 @@
+---
+# ---- SELinux (RHEL family) -------------------------------------------------
+- name: SELinux labelling
+  when:
+    - pg_manage_selinux
+    - ansible_os_family == 'RedHat'
+    - ansible_selinux.status | default('disabled') == 'enabled'
+  block:
+    - name: Install SELinux management tools
+      ansible.builtin.dnf:
+        name: policycoreutils-python-utils
+        state: present
+
+    - name: Label data directory as postgresql_db_t
+      community.general.sefcontext:
+        target: "{{ pg_data_dir }}(/.*)?"
+        setype: postgresql_db_t
+        state: present
+
+    - name: Label WAL directory as postgresql_db_t
+      community.general.sefcontext:
+        target: "{{ pg_wal_dir }}(/.*)?"
+        setype: postgresql_db_t
+        state: present
+      when: pg_wal_dir != ''
+
+    - name: Allow non-default PostgreSQL port
+      community.general.seport:
+        ports: "{{ pg_port }}"
+        proto: tcp
+        setype: postgresql_port_t
+        state: present
+      when: pg_port | int != 5432
+
+# ---- Firewall --------------------------------------------------------------
+- name: Firewalld rules (RHEL family)
+  when:
+    - pg_manage_firewall
+    - pg_allowed_cidrs | length > 0
+    - ansible_os_family == 'RedHat'
+  block:
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Allow PostgreSQL from allowed CIDRs
+      ansible.posix.firewalld:
+        rich_rule: >-
+          rule family="{{ 'ipv6' if ':' in item else 'ipv4' }}"
+          source address="{{ item }}" port port="{{ pg_port }}" protocol="tcp" accept
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ pg_allowed_cidrs }}"
+      when: ansible_facts.services['firewalld.service'].state | default('stopped') == 'running'
+
+- name: UFW rules (Debian family)
+  when:
+    - pg_manage_firewall
+    - ansible_os_family == 'Debian'
+    - pg_allowed_cidrs | length > 0
+  block:
+    - name: Check whether ufw is installed and active
+      ansible.builtin.shell: command -v ufw >/dev/null && ufw status | grep -q '^Status: active'
+      register: pg_ufw_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Allow PostgreSQL from allowed CIDRs
+      community.general.ufw:
+        rule: allow
+        proto: tcp
+        port: "{{ pg_port | string }}"
+        src: "{{ item }}"
+      loop: "{{ pg_allowed_cidrs }}"
+      when: pg_ufw_active.rc == 0

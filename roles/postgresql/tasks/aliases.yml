@@ -1,0 +1,26 @@
+---
+- name: Read passwd database
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Create manual (unmanaged) conf.d file for 'pgedit'
+  ansible.builtin.copy:
+    dest: "{{ pg_confd_dir }}/{{ pg_manual_conf_name }}"
+    content: |
+      # Hand-edited parameters (not managed by Ansible; loaded before 99-ansible-overrides.conf).
+      # Apply with: pgreload (or pgrestart for parameters that need a restart).
+    owner: postgres
+    group: postgres
+    mode: "0600"
+    force: false
+
+- name: Install aliases into ~/.bashrc
+  ansible.builtin.blockinfile:
+    path: "{{ ansible_facts.getent_passwd[item][4] }}/.bashrc"
+    marker: "# {mark} ANSIBLE MANAGED ALIASES (postgresql role)"
+    create: true
+    owner: "{{ item }}"
+    mode: "0644"
+    backup: true
+    block: "{{ lookup('ansible.builtin.template', 'pg_aliases.sh.j2') }}"
+  loop: "{{ pg_alias_users }}"

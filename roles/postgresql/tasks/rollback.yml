@@ -1,0 +1,90 @@
+---
+# Reverts OS/config changes made by this role. NEVER touches the data directory,
+# WAL directory, installed packages, backups or logs. Run: --tags rollback
+- name: Stop and disable PostgreSQL service
+  ansible.builtin.systemd:
+    name: "{{ pg_service_name }}"
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Stop and disable THP-disable unit
+  ansible.builtin.systemd:
+    name: disable-thp.service
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Remove cron entry
+  ansible.builtin.cron:
+    name: "PostgreSQL globals backup"
+    user: postgres
+    state: absent
+  failed_when: false
+
+- name: Remove files managed by this role
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/sysctl.d/30-postgresql.conf
+    - /etc/profile.d/postgresql-path.sh
+    - /etc/systemd/system/disable-thp.service
+    - /etc/security/limits.d/30-postgresql.conf
+    - /etc/udev/rules.d/60-postgresql-io.rules
+    - "{{ pg_override_dir }}/10-postgresql-managed.conf"
+    - "{{ pg_confd_dir }}/00-managed.conf"
+    - /etc/logrotate.d/postgresql-managed
+    - /usr/local/bin/pg_globals_backup.sh
+
+- name: Find managed conf.d files
+  ansible.builtin.find:
+    paths: "{{ pg_confd_dir }}"
+    patterns: "*-ansible-*.conf"
+  register: pg_managed_confd
+
+- name: Remove managed conf.d files
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ pg_managed_confd.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Remove /etc/hosts managed block
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} ANSIBLE MANAGED (postgresql role)"
+    state: absent
+  failed_when: false
+
+- name: Remove .bash_profile managed block
+  ansible.builtin.blockinfile:
+    path: "/var/lib/{{ 'pgsql' if ansible_os_family == 'RedHat' else 'postgresql' }}/.bash_profile"
+    marker: "# {mark} ANSIBLE MANAGED (postgresql role)"
+    state: absent
+  failed_when: false
+
+- name: Remove alias blocks from ~/.bashrc
+  ansible.builtin.blockinfile:
+    path: "{{ item }}/.bashrc"
+    marker: "# {mark} ANSIBLE MANAGED ALIASES (postgresql role)"
+    state: absent
+  loop: ["/root", "/var/lib/{{ 'pgsql' if ansible_os_family == 'RedHat' else 'postgresql' }}"]
+  failed_when: false
+
+- name: Release reserved huge pages (runtime)
+  ansible.builtin.command: sysctl -w vm.nr_hugepages=0
+  changed_when: true
+  failed_when: false
+
+- name: Reload systemd and udev
+  ansible.builtin.shell: systemctl daemon-reload && udevadm control --reload
+  changed_when: true
+
+- name: Rollback summary
+  ansible.builtin.debug:
+    msg: >-
+      Rollback done. Left in place: {{ pg_data_dir }}, packages, pg_hba.conf (previous copies:
+      *.conf.<timestamp>~ next to it), firewall/SELinux rules, {{ pg_backup_dir }}, {{ pg_log_dir }}.
+      The hostname is not reverted. Other sysctl values stay at runtime until reboot.

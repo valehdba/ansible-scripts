@@ -1,0 +1,42 @@
+---
+- name: Install logrotate policy for PostgreSQL logs
+  ansible.builtin.template:
+    src: postgresql.logrotate.j2
+    dest: /etc/logrotate.d/postgresql-managed
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Globals backup hook
+  when: pg_backup_globals_enable
+  block:
+    - name: Create backup directory
+      ansible.builtin.file:
+        path: "{{ pg_backup_dir }}"
+        state: directory
+        owner: postgres
+        group: postgres
+        mode: "0700"
+
+    - name: Install globals backup script
+      ansible.builtin.template:
+        src: pg_globals_backup.sh.j2
+        dest: /usr/local/bin/pg_globals_backup.sh
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Schedule globals backup
+      ansible.builtin.cron:
+        name: "PostgreSQL globals backup"
+        user: postgres
+        hour: "{{ pg_backup_cron_hour }}"
+        minute: "{{ pg_backup_cron_minute }}"
+        job: /usr/local/bin/pg_globals_backup.sh
+
+- name: Emergency ballast files (delete when the disk is full)
+  ansible.builtin.include_tasks: ballast.yml
+  vars:
+    ballast_path: "{{ item }}"
+  loop: "{{ [pg_ballast_path] + ([pg_wal_dir | dirname ~ '/' ~ pg_ballast_name] if pg_wal_dir != '' else []) }}"
+  when: pg_ballast_enable
