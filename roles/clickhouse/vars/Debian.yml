@@ -1,0 +1,4 @@
+---
+ch_pkg_sep: "="
+ch_prereq_packages: [apt-transport-https, ca-certificates, gnupg, chrony]
+ch_chrony_service: chrony

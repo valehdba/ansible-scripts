@@ -1,0 +1,53 @@
+---
+- name: Build firewall rule set
+  ansible.builtin.set_fact:
+    ch_fw_rules: >-
+      {{ ((
+           [{'port': clickhouse_tcp_port, 'sources': clickhouse_allowed_cidrs},
+            {'port': clickhouse_http_port, 'sources': clickhouse_allowed_cidrs}]
+           + ([{'port': clickhouse_prometheus_port, 'sources': clickhouse_allowed_cidrs}] if clickhouse_prometheus_enable else [])
+           + ([{'port': clickhouse_interserver_port, 'sources': ch_node_ips | map('regex_replace', '$', '/32') | list}] if clickhouse_mode == 'ha' else [])
+          ) if ch_is_server else [])
+         + ([{'port': clickhouse_keeper_port, 'sources': ch_node_ips | map('regex_replace', '$', '/32') | list},
+             {'port': clickhouse_keeper_raft_port, 'sources': ch_node_ips | map('regex_replace', '$', '/32') | list}] if ch_is_keeper else []) }}
+  when: clickhouse_manage_firewall
+
+- name: Firewalld rules (RHEL family)
+  when: clickhouse_manage_firewall and ansible_os_family == 'RedHat'
+  block:
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Allow ClickHouse ports from allowed sources
+      ansible.posix.firewalld:
+        rich_rule: >-
+          rule family="{{ 'ipv6' if ':' in item.1 else 'ipv4' }}"
+          source address="{{ item.1 }}" port port="{{ item.0.port }}" protocol="tcp" accept
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ ch_fw_rules | subelements('sources') }}"
+      loop_control:
+        label: "{{ item.0.port }} <- {{ item.1 }}"
+      when: ansible_facts.services['firewalld.service'].state | default('stopped') == 'running'
+
+- name: UFW rules (Debian family)
+  when: clickhouse_manage_firewall and ansible_os_family == 'Debian'
+  block:
+    - name: Check whether ufw is installed and active
+      ansible.builtin.shell: command -v ufw >/dev/null && ufw status | grep -q '^Status: active'
+      register: ch_ufw_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Allow ClickHouse ports from allowed sources
+      community.general.ufw:
+        rule: allow
+        proto: tcp
+        port: "{{ item.0.port | string }}"
+        src: "{{ item.1 }}"
+      loop: "{{ ch_fw_rules | subelements('sources') }}"
+      loop_control:
+        label: "{{ item.0.port }} <- {{ item.1 }}"
+      when: ch_ufw_active.rc == 0

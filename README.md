@@ -28,3 +28,22 @@ Tags: `hostname`, `env`, `aliases`, `os_tuning`, `security`, `initdb`, `configur
 Notes
 - The role refuses to run `initdb` in a non-empty directory and never upgrades a cluster of another major version.
 - No passwords are set or stored; set the `postgres` password / app roles separately (Vault or env).
+
+## ClickHouse install (`roles/clickhouse`)
+
+Single instance or HA (replicated cluster + ClickHouse Keeper), RHEL family and Debian/Ubuntu, official
+`packages.clickhouse.com` repository (`lts` or `stable`).
+
+Inventory: `[clickhouse]` data nodes, `[clickhouse_keeper]` Keeper nodes (HA only, 3 or 5, may overlap).
+
+```bash
+# the playbook asks for the mode; skip the prompt with -e
+ansible-playbook playbooks/clickhouse_install.yml --check --diff -e clickhouse_mode=single
+ansible-playbook playbooks/clickhouse_install.yml -e clickhouse_mode=ha \
+  -e @secrets.yml        # Ansible Vault file: clickhouse_admin_password, clickhouse_interserver_password, clickhouse_cluster_secret
+ansible-playbook playbooks/clickhouse_install.yml --tags rollback -e clickhouse_mode=single   # data untouched
+```
+
+Configuration is written only to `config.d/` and `users.d/` drop-ins (`10-network`, `20-paths`, `30-logging`,
+`40-performance`, `50-cluster`, `10-users`); packaged `config.xml`/`users.xml` are not edited.
+Variables: `roles/clickhouse/defaults/main.yml`. Tags: `packages`, `os_tuning`, `firewall`, `keeper`, `configure`, `service`, `rollback`.

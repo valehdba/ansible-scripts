@@ -1,0 +1,34 @@
+---
+- name: Node roles
+  ansible.builtin.set_fact:
+    ch_addr: "{{ clickhouse_address }}"
+    ch_data_nodes: "{{ groups['clickhouse'] | default([]) | sort }}"
+    ch_keeper_nodes: "{{ groups['clickhouse_keeper'] | default([]) | sort }}"
+    ch_is_server: "{{ inventory_hostname in (groups['clickhouse'] | default([])) }}"
+    ch_is_keeper: "{{ clickhouse_mode == 'ha' and inventory_hostname in (groups['clickhouse_keeper'] | default([])) }}"
+
+- name: Topology and sizing
+  ansible.builtin.set_fact:
+    ch_rps: "{{ (clickhouse_replicas_per_shard | int) if (clickhouse_replicas_per_shard | int) > 0 else (ch_data_nodes | length) }}"
+    ch_node_ips: >-
+      {{ (ch_data_nodes + ch_keeper_nodes) | unique
+         | map('extract', hostvars, 'ch_addr') | list }}
+    ch_mark_cache: >-
+      {{ (clickhouse_mark_cache_bytes | int) if (clickhouse_mark_cache_bytes | int) > 0
+         else [5368709120, ((ansible_memtotal_mb | int) * 1048576 * 0.05) | int] | min }}
+    ch_profile_max_memory: >-
+      {{ (clickhouse_profile_max_memory_usage | int) if (clickhouse_profile_max_memory_usage | int) > 0
+         else ((ansible_memtotal_mb | int) * 1048576 * 0.5) | int }}
+    ch_bg_pool: >-
+      {{ (clickhouse_background_pool_size | int) if (clickhouse_background_pool_size | int) > 0
+         else [[ansible_processor_vcpus | int, 16] | max, 64] | min }}
+    ch_admin_hash: >-
+      {{ (clickhouse_admin_password | hash('sha256')) if clickhouse_admin_password != ''
+         else clickhouse_admin_password_sha256 }}
+  no_log: true
+
+- name: Shard layout
+  ansible.builtin.set_fact:
+    ch_shards: "{{ ch_data_nodes | batch(ch_rps | int) | list if (ch_rps | int) > 0 else [] }}"
+    ch_shard_num: "{{ ((ch_data_nodes.index(inventory_hostname) // (ch_rps | int)) + 1) if (ch_is_server and (ch_rps | int) > 0) else 1 }}"
+    ch_keeper_id: "{{ (ch_keeper_nodes.index(inventory_hostname) + 1) if ch_is_keeper else 0 }}"

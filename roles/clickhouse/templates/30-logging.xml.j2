@@ -1,0 +1,22 @@
+<!-- Managed by Ansible (role: clickhouse). Do not edit by hand. -->
+<clickhouse>
+    <logger>
+        <level>{{ clickhouse_log_level }}</level>
+        <log>/var/log/clickhouse-server/clickhouse-server.log</log>
+        <errorlog>/var/log/clickhouse-server/clickhouse-server.err.log</errorlog>
+        <size>{{ clickhouse_log_size }}</size>
+        <count>{{ clickhouse_log_count }}</count>
+    </logger>
+    <!-- system.* log tables: bounded by TTL so they cannot fill the disk -->
+{% for t in clickhouse_system_logs %}
+    <{{ t }}>
+        <database>system</database>
+        <table>{{ t }}</table>
+        <ttl>event_date + INTERVAL {{ clickhouse_system_log_ttl_days }} DAY DELETE</ttl>
+        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+    </{{ t }}>
+{% endfor %}
+{% for t in clickhouse_system_logs_disabled %}
+    <{{ t }} remove="1"/>
+{% endfor %}
+</clickhouse>

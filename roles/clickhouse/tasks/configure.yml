@@ -1,0 +1,54 @@
+---
+# The packaged config.xml / users.xml are never edited; everything lives in config.d / users.d drop-ins.
+- name: Create data directory
+  ansible.builtin.file:
+    path: "{{ clickhouse_data_dir }}"
+    state: directory
+    owner: clickhouse
+    group: clickhouse
+    mode: "0750"
+
+- name: Render config.d drop-ins
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/clickhouse-server/config.d/{{ item }}"
+    owner: clickhouse
+    group: clickhouse
+    mode: "0640"
+    backup: true
+  loop:
+    - 10-network.xml
+    - 20-paths.xml
+    - 30-logging.xml
+    - 40-performance.xml
+  notify: Restart clickhouse-server
+
+- name: Render HA cluster configuration (Keeper client, macros, remote_servers)
+  ansible.builtin.template:
+    src: 50-cluster.xml.j2
+    dest: /etc/clickhouse-server/config.d/50-cluster.xml
+    owner: clickhouse
+    group: clickhouse
+    mode: "0640"
+    backup: true
+  no_log: true
+  notify: Restart clickhouse-server
+  when: clickhouse_mode == 'ha'
+
+- name: Remove HA cluster configuration in single mode
+  ansible.builtin.file:
+    path: /etc/clickhouse-server/config.d/50-cluster.xml
+    state: absent
+  notify: Restart clickhouse-server
+  when: clickhouse_mode == 'single'
+
+- name: Render users.d drop-in
+  ansible.builtin.template:
+    src: 10-users.xml.j2
+    dest: /etc/clickhouse-server/users.d/10-users.xml
+    owner: clickhouse
+    group: clickhouse
+    mode: "0640"
+    backup: true
+  no_log: true
+  notify: Restart clickhouse-server

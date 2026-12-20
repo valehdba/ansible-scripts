@@ -1,0 +1,77 @@
+---
+- name: Apply pending config/unit handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start ClickHouse Keeper
+  ansible.builtin.systemd:
+    name: clickhouse-keeper
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: ch_is_keeper
+
+- name: Wait for Keeper port
+  ansible.builtin.wait_for:
+    port: "{{ clickhouse_keeper_port }}"
+    host: "{{ ch_addr }}"
+    timeout: 120
+  when: ch_is_keeper and not ansible_check_mode
+
+# Servers start only after ALL keepers had the chance to start (quorum).
+- name: Wait until every Keeper node is reachable
+  ansible.builtin.wait_for:
+    port: "{{ clickhouse_keeper_port }}"
+    host: "{{ hostvars[item].ch_addr }}"
+    timeout: 180
+  loop: "{{ ch_keeper_nodes }}"
+  when: ch_is_server and clickhouse_mode == 'ha' and not ansible_check_mode
+
+- name: Enable and start ClickHouse server
+  ansible.builtin.systemd:
+    name: clickhouse-server
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: ch_is_server
+
+- name: Verification
+  when: ch_is_server and not ansible_check_mode
+  block:
+    - name: Wait for native port
+      ansible.builtin.wait_for:
+        port: "{{ clickhouse_tcp_port }}"
+        host: 127.0.0.1
+        timeout: 120
+
+    - name: Query server version
+      ansible.builtin.command: clickhouse-client --host 127.0.0.1 --port {{ clickhouse_tcp_port }} --query "SELECT version()"
+      register: ch_version
+      changed_when: false
+
+    - name: Show installed version
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: ClickHouse {{ ch_version.stdout }} ({{ clickhouse_mode }})"
+
+    - name: Verify cluster and Keeper connectivity (ha)
+      when: clickhouse_mode == 'ha'
+      block:
+        - name: Count cluster replicas and test Keeper
+          ansible.builtin.command:
+            argv:
+              - clickhouse-client
+              - --host=127.0.0.1
+              - --port={{ clickhouse_tcp_port }}
+              - --query
+              - "SELECT (SELECT count() FROM system.clusters WHERE cluster = '{{ clickhouse_cluster_name }}'), (SELECT count() FROM system.zookeeper WHERE path = '/')"
+          register: ch_cluster_check
+          changed_when: false
+          retries: 10
+          delay: 6
+          until: ch_cluster_check.rc == 0
+
+        - name: Assert cluster size and Keeper access
+          ansible.builtin.assert:
+            that:
+              - (ch_cluster_check.stdout.split()[0] | int) == (ch_data_nodes | length)
+              - (ch_cluster_check.stdout.split()[1] | int) > 0
+            fail_msg: "Cluster '{{ clickhouse_cluster_name }}' sees {{ ch_cluster_check.stdout.split()[0] }}/{{ ch_data_nodes | length }} replicas or Keeper is unreachable."

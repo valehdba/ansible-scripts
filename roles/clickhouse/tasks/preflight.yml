@@ -1,0 +1,49 @@
+---
+- name: Assert mode and platform
+  ansible.builtin.assert:
+    that:
+      - clickhouse_mode in ['single', 'ha']
+      - ansible_os_family in ['RedHat', 'Debian']
+      - ansible_architecture in ['x86_64', 'aarch64']
+      - clickhouse_channel in ['lts', 'stable']
+      - clickhouse_data_dir is match('^/.+')
+      - clickhouse_data_dir not in ['/', '/var', '/var/lib']
+      - clickhouse_compression_method in ['lz4', 'zstd']
+      - clickhouse_thp_mode in ['madvise', 'never']
+    fail_msg: "Unsupported OS/architecture or invalid variable value (see role defaults)."
+
+- name: Assert single-mode topology
+  ansible.builtin.assert:
+    that: ch_is_server
+    fail_msg: "{{ inventory_hostname }} is not in the [clickhouse] group; single mode needs data nodes only."
+  when: clickhouse_mode == 'single'
+
+- name: Assert HA topology and secrets
+  ansible.builtin.assert:
+    that:
+      - ch_data_nodes | length >= 2
+      - ch_keeper_nodes | length in [3, 5]
+      - (ch_data_nodes | length) % (ch_rps | int) == 0
+      - clickhouse_interserver_password | length >= 16
+      - clickhouse_cluster_secret | length >= 16
+    fail_msg: >-
+      HA needs >= 2 hosts in [clickhouse], 3 or 5 hosts in [clickhouse_keeper], replicas_per_shard dividing the
+      node count, and clickhouse_interserver_password / clickhouse_cluster_secret (>= 16 chars, from Vault).
+  when: clickhouse_mode == 'ha'
+  no_log: true
+
+- name: Assert authentication when listening beyond localhost
+  ansible.builtin.assert:
+    that: ch_admin_hash | length == 64
+    fail_msg: "Set clickhouse_admin_password or clickhouse_admin_password_sha256 (64 hex chars) when listen_host is not loopback."
+  when: ch_is_server and clickhouse_listen_host not in ['127.0.0.1', '::1', 'localhost']
+  no_log: true
+
+- name: Warn about SELinux and custom data directory
+  ansible.builtin.debug:
+    msg: "SELinux is enforcing and a custom clickhouse_data_dir is used; make sure the policy/labels allow clickhouse-server to use it."
+  when:
+    - ch_is_server
+    - clickhouse_data_dir != '/var/lib/clickhouse'
+    - ansible_selinux.status | default('disabled') == 'enabled'
+    - ansible_selinux.mode | default('') == 'enforcing'

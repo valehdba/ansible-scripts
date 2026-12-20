@@ -1,0 +1,17 @@
+<!-- Managed by Ansible (role: clickhouse). Do not edit by hand. -->
+<clickhouse>
+    <max_server_memory_usage_to_ram_ratio>{{ clickhouse_max_server_memory_ratio }}</max_server_memory_usage_to_ram_ratio>
+    <max_connections>{{ clickhouse_max_connections }}</max_connections>
+    <max_concurrent_queries>{{ clickhouse_max_concurrent_queries }}</max_concurrent_queries>
+    <mark_cache_size>{{ ch_mark_cache }}</mark_cache_size>
+    <background_pool_size>{{ ch_bg_pool }}</background_pool_size>
+    <max_table_size_to_drop>{{ clickhouse_max_table_size_to_drop }}</max_table_size_to_drop>
+    <max_partition_size_to_drop>{{ clickhouse_max_partition_size_to_drop }}</max_partition_size_to_drop>
+    <compression>
+        <case>
+            <min_part_size>10000000000</min_part_size>
+            <min_part_size_ratio>0.01</min_part_size_ratio>
+            <method>{{ clickhouse_compression_method }}</method>
+        </case>
+    </compression>
+</clickhouse>

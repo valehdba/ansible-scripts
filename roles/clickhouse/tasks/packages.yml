@@ -1,0 +1,56 @@
+---
+- name: Install prerequisite packages
+  ansible.builtin.package:
+    name: "{{ ch_prereq_packages }}"
+    state: present
+
+- name: Configure RPM repository
+  when: ansible_os_family == 'RedHat'
+  block:
+    - name: Add ClickHouse yum repository
+      ansible.builtin.yum_repository:
+        name: "clickhouse-{{ clickhouse_channel }}"
+        description: "ClickHouse {{ clickhouse_channel }} repository"
+        baseurl: "https://packages.clickhouse.com/rpm/{{ clickhouse_channel }}/"
+        gpgkey: "https://packages.clickhouse.com/rpm/{{ clickhouse_channel }}/repodata/repomd.xml.key"
+        gpgcheck: true
+        repo_gpgcheck: true
+        enabled: true
+
+- name: Configure APT repository
+  when: ansible_os_family == 'Debian'
+  block:
+    - name: Install ClickHouse signing key
+      ansible.builtin.get_url:
+        url: https://packages.clickhouse.com/rpm/lts/repodata/repomd.xml.key
+        dest: /usr/share/keyrings/clickhouse-keyring.asc
+        mode: "0644"
+
+    - name: Add ClickHouse apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/usr/share/keyrings/clickhouse-keyring.asc] https://packages.clickhouse.com/deb {{ clickhouse_channel }} main"
+        filename: clickhouse
+        state: present
+        update_cache: true
+
+- name: Install ClickHouse server packages
+  ansible.builtin.package:
+    name: "{{ ch_server_packages }}"
+    state: present
+  vars:
+    ch_suffix: "{{ (ch_pkg_sep ~ clickhouse_version ~ '*') if clickhouse_version != '' else '' }}"
+    ch_server_packages:
+      - "clickhouse-common-static{{ ch_suffix }}"
+      - "clickhouse-server{{ ch_suffix }}"
+      - "clickhouse-client{{ ch_suffix }}"
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: ch_is_server
+
+- name: Install ClickHouse Keeper
+  ansible.builtin.package:
+    name: "clickhouse-keeper{{ (ch_pkg_sep ~ clickhouse_version ~ '*') if clickhouse_version != '' else '' }}"
+    state: present
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: ch_is_keeper

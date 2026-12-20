@@ -1,0 +1,20 @@
+<!-- Managed by Ansible (role: clickhouse). Do not edit by hand. -->
+<clickhouse>
+    <listen_host>{{ clickhouse_listen_host }}</listen_host>
+    <tcp_port>{{ clickhouse_tcp_port }}</tcp_port>
+    <http_port>{{ clickhouse_http_port }}</http_port>
+    <interserver_http_port>{{ clickhouse_interserver_port }}</interserver_http_port>
+{% if clickhouse_mode == 'ha' %}
+    <interserver_http_host>{{ ch_addr }}</interserver_http_host>
+{% endif %}
+    <timezone>{{ clickhouse_timezone }}</timezone>
+{% if clickhouse_prometheus_enable %}
+    <prometheus>
+        <endpoint>/metrics</endpoint>
+        <port>{{ clickhouse_prometheus_port }}</port>
+        <metrics>true</metrics>
+        <events>true</events>
+        <asynchronous_metrics>true</asynchronous_metrics>
+    </prometheus>
+{% endif %}
+</clickhouse>

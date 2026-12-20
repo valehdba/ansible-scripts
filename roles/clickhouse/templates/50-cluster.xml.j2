@@ -1,0 +1,45 @@
+<!-- Managed by Ansible (role: clickhouse). Do not edit by hand. HA mode only. -->
+<clickhouse>
+    <zookeeper>
+{% for k in ch_keeper_nodes %}
+        <node>
+            <host>{{ hostvars[k].ch_addr }}</host>
+            <port>{{ clickhouse_keeper_port }}</port>
+        </node>
+{% endfor %}
+        <session_timeout_ms>30000</session_timeout_ms>
+        <operation_timeout_ms>10000</operation_timeout_ms>
+    </zookeeper>
+
+    <macros>
+        <cluster>{{ clickhouse_cluster_name }}</cluster>
+        <shard>{{ ch_shard_num }}</shard>
+        <replica>{{ inventory_hostname }}</replica>
+    </macros>
+
+    <distributed_ddl>
+        <path>/clickhouse/task_queue/ddl</path>
+    </distributed_ddl>
+
+    <interserver_http_credentials>
+        <user>{{ clickhouse_interserver_user | e }}</user>
+        <password>{{ clickhouse_interserver_password | e }}</password>
+    </interserver_http_credentials>
+
+    <remote_servers replace="replace">
+        <{{ clickhouse_cluster_name }}>
+            <secret>{{ clickhouse_cluster_secret | e }}</secret>
+{% for shard in ch_shards %}
+            <shard>
+                <internal_replication>true</internal_replication>
+{% for h in shard %}
+                <replica>
+                    <host>{{ hostvars[h].ch_addr }}</host>
+                    <port>{{ clickhouse_tcp_port }}</port>
+                </replica>
+{% endfor %}
+            </shard>
+{% endfor %}
+        </{{ clickhouse_cluster_name }}>
+    </remote_servers>
+</clickhouse>

@@ -1,0 +1,38 @@
+---
+# Reverts configuration/tuning made by this role. NEVER touches data, Keeper snapshots, logs or packages.
+- name: Stop and disable services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: [clickhouse-server, clickhouse-keeper, clickhouse-thp]
+  failed_when: false
+
+- name: Find managed config drop-ins
+  ansible.builtin.find:
+    paths: [/etc/clickhouse-server/config.d, /etc/clickhouse-server/users.d]
+    patterns: ["10-network.xml", "20-paths.xml", "30-logging.xml", "40-performance.xml", "50-cluster.xml", "10-users.xml"]
+  register: ch_managed_files
+
+- name: Remove managed files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ (ch_managed_files.files | map(attribute='path') | list) + [
+         '/etc/sysctl.d/30-clickhouse.conf',
+         '/etc/systemd/system/clickhouse-thp.service',
+         '/etc/security/limits.d/30-clickhouse.conf',
+         '/etc/udev/rules.d/60-clickhouse-io.rules',
+         '/etc/systemd/system/clickhouse-server.service.d/10-clickhouse-managed.conf',
+         '/etc/systemd/system/clickhouse-keeper.service.d/10-clickhouse-managed.conf'] }}
+
+- name: Reload systemd and udev
+  ansible.builtin.shell: systemctl daemon-reload && udevadm control --reload
+  changed_when: true
+
+- name: Rollback summary
+  ansible.builtin.debug:
+    msg: >-
+      Rollback done. Left in place: {{ clickhouse_data_dir }}, {{ clickhouse_keeper_dir }}, logs, packages,
+      keeper_config.xml (backups next to it), firewall rules. Runtime sysctl values stay until reboot.

@@ -1,0 +1,22 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Reload udev
+  ansible.builtin.shell: udevadm control --reload && udevadm trigger --subsystem-match=block --action=change
+  changed_when: true
+
+# Also covers the first install: packages may start the server with packaged defaults,
+# the restart makes it pick up the final configuration.
+- name: Restart clickhouse-server
+  ansible.builtin.systemd:
+    name: clickhouse-server
+    state: restarted
+  when: clickhouse_allow_restart and not ansible_check_mode
+
+- name: Restart clickhouse-keeper
+  ansible.builtin.systemd:
+    name: clickhouse-keeper
+    state: restarted
+  when: clickhouse_allow_restart and not ansible_check_mode

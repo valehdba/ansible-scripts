@@ -1,0 +1,4 @@
+---
+ch_pkg_sep: "-"
+ch_prereq_packages: [chrony]
+ch_chrony_service: chronyd

@@ -1,0 +1,25 @@
+---
+# Install and configure ClickHouse (RHEL family + Debian/Ubuntu).
+#
+# Inventory groups:
+#   [clickhouse]         data nodes (1 node for single; >= 2 replicas for ha)
+#   [clickhouse_keeper]  ClickHouse Keeper nodes, ha only (3 or 5; may overlap with [clickhouse])
+#
+# The mode is asked interactively; skip the prompt with -e clickhouse_mode=single|ha
+#   ansible-playbook playbooks/clickhouse_install.yml --check --diff -e clickhouse_mode=ha
+#   ansible-playbook playbooks/clickhouse_install.yml -e clickhouse_mode=single
+# Secrets (use Ansible Vault, never commit): clickhouse_admin_password, clickhouse_interserver_password,
+#   clickhouse_cluster_secret
+# Rollback (stops services, removes our config/tuning; data is NOT touched):
+#   ansible-playbook playbooks/clickhouse_install.yml --tags rollback -e clickhouse_mode=single
+- name: Install ClickHouse
+  hosts: clickhouse:clickhouse_keeper
+  become: true
+  gather_facts: true
+  vars_prompt:
+    - name: clickhouse_mode
+      prompt: "Install mode: single (one instance) or ha (replicated cluster + Keeper)"
+      default: single
+      private: false
+  roles:
+    - role: clickhouse
