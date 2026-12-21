@@ -1,0 +1,81 @@
+---
+- name: Apply pending config/unit handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start Redis
+  ansible.builtin.systemd:
+    name: "{{ redis_service }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: rd_is_server
+
+- name: Wait for Redis port
+  ansible.builtin.wait_for:
+    port: "{{ redis_port }}"
+    host: 127.0.0.1
+    timeout: 60
+  when: rd_is_server and not ansible_check_mode
+
+# Sentinels start only after every Redis node had the chance to start.
+- name: Enable and start Sentinel
+  ansible.builtin.systemd:
+    name: "{{ redis_sentinel_service }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: rd_is_sentinel
+
+- name: Verification
+  when: not ansible_check_mode
+  environment: "{{ {'REDISCLI_AUTH': redis_password} if redis_password != '' else {} }}"
+  block:
+    - name: PING Redis
+      ansible.builtin.command: redis-cli -h 127.0.0.1 -p {{ redis_port }} PING
+      register: rd_ping
+      changed_when: false
+      retries: 10
+      delay: 3
+      until: rd_ping.stdout == 'PONG'
+      no_log: true
+      when: rd_is_server
+
+    - name: Show Redis version and role
+      ansible.builtin.command: redis-cli -h 127.0.0.1 -p {{ redis_port }} INFO server
+      register: rd_info
+      changed_when: false
+      no_log: true
+      when: rd_is_server
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ rd_info.stdout | regex_search('redis_version:[^\\r\\n]+') }} ({{ redis_mode }})"
+      when: rd_is_server
+
+    - name: Verify replication (ha, data nodes)
+      when: redis_mode == 'ha' and rd_is_server
+      block:
+        - name: Read replication info
+          ansible.builtin.command: redis-cli -h 127.0.0.1 -p {{ redis_port }} INFO replication
+          register: rd_repl
+          changed_when: false
+          no_log: true
+          retries: 15
+          delay: 4
+          until: >-
+            ('role:slave' in rd_repl.stdout and 'master_link_status:up' in rd_repl.stdout)
+            or ('role:master' in rd_repl.stdout and ('connected_slaves:' ~ (rd_nodes | length - 1)) in rd_repl.stdout)
+
+        - name: Show role
+          ansible.builtin.debug:
+            msg: "{{ inventory_hostname }}: {{ rd_repl.stdout | regex_search('role:[a-z]+') }}"
+
+    - name: Verify Sentinel quorum (ha, sentinel nodes)
+      ansible.builtin.command: redis-cli -h 127.0.0.1 -p {{ redis_sentinel_port }} SENTINEL ckquorum {{ redis_master_name }}
+      register: rd_quorum
+      changed_when: false
+      no_log: true
+      retries: 15
+      delay: 4
+      until: rd_quorum.rc == 0 and rd_quorum.stdout.startswith('OK')
+      when: rd_is_sentinel

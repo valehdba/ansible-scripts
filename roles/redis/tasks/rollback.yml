@@ -1,0 +1,38 @@
+---
+# Reverts configuration/tuning made by this role. NEVER touches data, logs or packages.
+- name: Stop and disable services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: ["{{ redis_service }}", "{{ redis_sentinel_service }}", redis-thp]
+  failed_when: false
+
+- name: Remove include line from redis.conf
+  ansible.builtin.lineinfile:
+    path: /etc/redis/redis.conf
+    regexp: "^include /etc/redis/redis-managed\\.conf$"
+    state: absent
+  failed_when: false
+
+- name: Remove managed files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/redis/redis-managed.conf
+    - /etc/sysctl.d/30-redis.conf
+    - /etc/systemd/system/redis-thp.service
+    - /etc/security/limits.d/30-redis.conf
+    - "/etc/systemd/system/{{ redis_service }}.service.d/10-redis-managed.conf"
+    - "/etc/systemd/system/{{ redis_sentinel_service }}.service.d/10-redis-managed.conf"
+
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Rollback summary
+  ansible.builtin.debug:
+    msg: >-
+      Rollback done. Left in place: {{ redis_data_dir }}, logs, packages, sentinel.conf and any 'replicaof' line
+      in redis.conf (backups next to the files), firewall rules. Runtime sysctl values stay until reboot.

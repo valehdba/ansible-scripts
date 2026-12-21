@@ -1,0 +1,43 @@
+---
+- name: Load OS-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  tags: always
+
+- name: Derive node roles, topology and sizing
+  ansible.builtin.import_tasks: calc.yml
+  tags: always
+
+- name: Rollback (only with --tags rollback)
+  ansible.builtin.import_tasks: rollback.yml
+  tags: [never, rollback]
+
+- name: Pre-flight checks
+  ansible.builtin.import_tasks: preflight.yml
+  when: "'rollback' not in ansible_run_tags"
+  tags: [always]
+
+- name: Repository and packages
+  ansible.builtin.import_tasks: packages.yml
+  tags: [packages]
+
+- name: OS tuning
+  ansible.builtin.import_tasks: os_tuning.yml
+  tags: [os_tuning]
+
+- name: Firewall
+  ansible.builtin.import_tasks: firewall.yml
+  tags: [firewall]
+
+- name: Redis server configuration
+  ansible.builtin.import_tasks: configure.yml
+  when: rd_is_server
+  tags: [configure]
+
+- name: Sentinel configuration
+  ansible.builtin.import_tasks: sentinel.yml
+  when: rd_is_sentinel
+  tags: [sentinel]
+
+- name: Start services and verify
+  ansible.builtin.import_tasks: service.yml
+  tags: [service]

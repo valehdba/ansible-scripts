@@ -1,0 +1,20 @@
+---
+- name: "Create override directory for {{ rd_unit }}"
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ rd_unit }}.service.d"
+    state: directory
+    mode: "0755"
+
+# Packaged units sandbox the filesystem (ProtectSystem), so a custom data dir must be whitelisted.
+- name: "Override for {{ rd_unit }}"
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ rd_unit }}.service.d/10-redis-managed.conf"
+    content: |
+      # Managed by Ansible
+      [Service]
+      LimitNOFILE={{ redis_nofile }}
+      ReadWritePaths={{ redis_data_dir }} /var/log/redis /etc/redis
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd

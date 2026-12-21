@@ -1,0 +1,17 @@
+---
+- name: Node roles
+  ansible.builtin.set_fact:
+    rd_addr: "{{ redis_address }}"
+    rd_nodes: "{{ groups['redis'] | default([]) | sort }}"
+    rd_sentinels: "{{ groups['redis_sentinel'] | default([]) | sort }}"
+    rd_is_server: "{{ inventory_hostname in (groups['redis'] | default([])) }}"
+    rd_is_sentinel: "{{ redis_mode == 'ha' and inventory_hostname in (groups['redis_sentinel'] | default([])) }}"
+
+- name: Topology and sizing
+  ansible.builtin.set_fact:
+    rd_node_ips: "{{ (rd_nodes + rd_sentinels) | unique | map('extract', hostvars, 'rd_addr') | list }}"
+    rd_initial_master: "{{ rd_nodes | first | default('') }}"
+    rd_maxmemory_mb: >-
+      {{ (redis_maxmemory_mb | int) if (redis_maxmemory_mb | int) > 0
+         else ((ansible_memtotal_mb | int) * (redis_maxmemory_percent | int) / 100) | int }}
+    rd_quorum: "{{ ((rd_sentinels | length) // 2) + 1 }}"

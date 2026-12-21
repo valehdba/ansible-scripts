@@ -1,0 +1,10 @@
+---
+redis_service: redis
+redis_sentinel_service: redis-sentinel
+redis_log_file: /var/log/redis/redis.log
+redis_sentinel_log_file: /var/log/redis/sentinel.log
+redis_chrony_service: chronyd
+redis_prereq_packages: [chrony]
+redis_pkg_sep: "-"
+redis_server_packages: [redis]
+redis_sentinel_packages: [redis]

@@ -1,0 +1,47 @@
+---
+- name: Build firewall rule set
+  ansible.builtin.set_fact:
+    rd_fw_rules: >-
+      {{ ([{'port': redis_port, 'sources': (redis_allowed_cidrs + (rd_node_ips | map('regex_replace', '$', '/32') | list if redis_mode == 'ha' else []))}] if rd_is_server else [])
+         + ([{'port': redis_sentinel_port, 'sources': (redis_allowed_cidrs + (rd_node_ips | map('regex_replace', '$', '/32') | list))}] if rd_is_sentinel else []) }}
+  when: redis_manage_firewall
+
+- name: Firewalld rules (RHEL family)
+  when: redis_manage_firewall and ansible_os_family == 'RedHat'
+  block:
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Allow Redis ports from allowed sources
+      ansible.posix.firewalld:
+        rich_rule: >-
+          rule family="{{ 'ipv6' if ':' in item.1 else 'ipv4' }}"
+          source address="{{ item.1 }}" port port="{{ item.0.port }}" protocol="tcp" accept
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ rd_fw_rules | subelements('sources') }}"
+      loop_control:
+        label: "{{ item.0.port }} <- {{ item.1 }}"
+      when: ansible_facts.services['firewalld.service'].state | default('stopped') == 'running'
+
+- name: UFW rules (Debian family)
+  when: redis_manage_firewall and ansible_os_family == 'Debian'
+  block:
+    - name: Check whether ufw is installed and active
+      ansible.builtin.shell: command -v ufw >/dev/null && ufw status | grep -q '^Status: active'
+      register: rd_ufw_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Allow Redis ports from allowed sources
+      community.general.ufw:
+        rule: allow
+        proto: tcp
+        port: "{{ item.0.port | string }}"
+        src: "{{ item.1 }}"
+      loop: "{{ rd_fw_rules | subelements('sources') }}"
+      loop_control:
+        label: "{{ item.0.port }} <- {{ item.1 }}"
+      when: rd_ufw_active.rc == 0

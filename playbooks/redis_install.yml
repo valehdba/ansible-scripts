@@ -1,0 +1,24 @@
+---
+# Install and configure Redis (RHEL family + Debian/Ubuntu).
+#
+# Inventory groups:
+#   [redis]           data nodes (1 node for single; >= 2 for ha: first host = initial master, others replicas)
+#   [redis_sentinel]  Sentinel nodes, ha only (3 or 5; may overlap with [redis])
+#
+# The mode is asked interactively; skip the prompt with -e redis_mode=single|ha
+#   ansible-playbook playbooks/redis_install.yml --check --diff -e redis_mode=ha
+#   ansible-playbook playbooks/redis_install.yml -e redis_mode=single -e @secrets.yml
+# Secret (Ansible Vault, never commit): redis_password
+# Rollback (stops services, removes our config/tuning; data is NOT touched):
+#   ansible-playbook playbooks/redis_install.yml --tags rollback -e redis_mode=single
+- name: Install Redis
+  hosts: redis:redis_sentinel
+  become: true
+  gather_facts: true
+  vars_prompt:
+    - name: redis_mode
+      prompt: "Install mode: single (one instance) or ha (replication + Sentinel)"
+      default: single
+      private: false
+  roles:
+    - role: redis

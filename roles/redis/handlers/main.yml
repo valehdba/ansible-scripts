@@ -1,0 +1,18 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+# Also covers the first install (packages may start Redis with packaged defaults).
+# In ha, restarting the master triggers a Sentinel failover: re-runs that change settings should use --limit, one node at a time.
+- name: Restart redis
+  ansible.builtin.systemd:
+    name: "{{ redis_service }}"
+    state: restarted
+  when: redis_allow_restart and not ansible_check_mode
+
+- name: Restart sentinel
+  ansible.builtin.systemd:
+    name: "{{ redis_sentinel_service }}"
+    state: restarted
+  when: redis_allow_restart and not ansible_check_mode

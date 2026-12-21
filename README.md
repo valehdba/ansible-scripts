@@ -47,3 +47,20 @@ ansible-playbook playbooks/clickhouse_install.yml --tags rollback -e clickhouse_
 Configuration is written only to `config.d/` and `users.d/` drop-ins (`10-network`, `20-paths`, `30-logging`,
 `40-performance`, `50-cluster`, `10-users`); packaged `config.xml`/`users.xml` are not edited.
 Variables: `roles/clickhouse/defaults/main.yml`. Tags: `packages`, `os_tuning`, `firewall`, `keeper`, `configure`, `service`, `rollback`.
+
+## Redis install (`roles/redis`)
+
+Single instance or HA (master/replicas + Sentinel), RHEL family and Debian/Ubuntu, official `packages.redis.io`
+repository (or distro packages with `redis_install_source=distro`).
+
+Inventory: `[redis]` data nodes (first host = initial master), `[redis_sentinel]` Sentinel nodes (HA only, 3 or 5, may overlap).
+
+```bash
+ansible-playbook playbooks/redis_install.yml --check --diff -e redis_mode=single
+ansible-playbook playbooks/redis_install.yml -e redis_mode=ha -e @secrets.yml   # Vault: redis_password
+ansible-playbook playbooks/redis_install.yml --tags rollback -e redis_mode=single  # data untouched
+```
+
+Settings go to `/etc/redis/redis-managed.conf` (one `include` line is appended to the packaged `redis.conf`).
+Sentinel owns `sentinel.conf` and the replication topology after the first run. Variables: `roles/redis/defaults/main.yml`.
+Tags: `packages`, `os_tuning`, `firewall`, `configure`, `sentinel`, `service`, `rollback`.

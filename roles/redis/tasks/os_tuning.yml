@@ -1,0 +1,74 @@
+---
+- name: Kernel sysctl settings
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value | string }}"
+    sysctl_file: /etc/sysctl.d/30-redis.conf
+    sysctl_set: true
+    state: present
+    reload: true
+  loop: "{{ rd_sysctl | dict2items }}"
+  vars:
+    rd_sysctl:
+      vm.overcommit_memory: 1          # required for fork()-based persistence/replication under memory pressure
+      vm.swappiness: 1
+      net.core.somaxconn: 65535        # >= tcp-backlog
+      net.ipv4.tcp_max_syn_backlog: 65535
+      fs.file-max: 2097152
+  when: redis_tune_sysctl
+
+- name: Disable transparent huge pages at boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/redis-thp.service
+    content: |
+      # Managed by Ansible
+      [Unit]
+      Description=Disable Transparent Huge Pages (Redis)
+      DefaultDependencies=no
+      After=sysinit.target local-fs.target
+      Before=basic.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/sh -c 'echo never > /sys/kernel/mm/transparent_hugepage/enabled; echo never > /sys/kernel/mm/transparent_hugepage/defrag'
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=basic.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Apply unit changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start THP unit
+  ansible.builtin.systemd:
+    name: redis-thp.service
+    enabled: true
+    state: started
+
+- name: Resource limits for the redis user
+  ansible.builtin.copy:
+    dest: /etc/security/limits.d/30-redis.conf
+    content: |
+      # Managed by Ansible
+      redis soft nofile {{ redis_nofile }}
+      redis hard nofile {{ redis_nofile }}
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Systemd override (limits, custom data directory)
+  ansible.builtin.include_tasks: unit_override.yml
+  loop: "{{ ([redis_service] if rd_is_server else []) + ([redis_sentinel_service] if rd_is_sentinel else []) }}"
+  loop_control:
+    loop_var: rd_unit
+
+- name: Time synchronisation (chrony)
+  ansible.builtin.systemd:
+    name: "{{ redis_chrony_service }}"
+    enabled: true
+    state: started
+  when: redis_manage_chrony

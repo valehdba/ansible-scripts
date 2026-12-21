@@ -1,0 +1,22 @@
+# ANSIBLE-MANAGED (initial config, role: redis). Sentinel REWRITES this file at runtime
+# (known replicas, epochs, myid); the role renders it again only when this marker is missing
+# or with -e redis_sentinel_rewrite=true.
+port {{ redis_sentinel_port }}
+bind {{ rd_addr }} 127.0.0.1
+protected-mode yes
+daemonize no
+logfile {{ redis_sentinel_log_file }}
+{% if redis_password != '' %}
+requirepass {{ redis_password }}
+{% endif %}
+sentinel announce-ip {{ rd_addr }}
+sentinel monitor {{ redis_master_name }} {{ hostvars[rd_initial_master].rd_addr }} {{ redis_port }} {{ rd_quorum }}
+{% if redis_password != '' %}
+sentinel auth-pass {{ redis_master_name }} {{ redis_password }}
+{% if rd_ver_major | int >= 7 %}
+sentinel sentinel-pass {{ redis_password }}
+{% endif %}
+{% endif %}
+sentinel down-after-milliseconds {{ redis_master_name }} {{ redis_sentinel_down_after_ms }}
+sentinel failover-timeout {{ redis_master_name }} {{ redis_sentinel_failover_timeout_ms }}
+sentinel parallel-syncs {{ redis_master_name }} {{ redis_sentinel_parallel_syncs }}

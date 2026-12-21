@@ -1,0 +1,73 @@
+# ANSIBLE-MANAGED (role: redis) - do not edit by hand; included from /etc/redis/redis.conf.
+# --- network -----------------------------------------------------------------
+bind {{ redis_bind }}
+port {{ redis_port }}
+protected-mode yes
+tcp-backlog 4096
+tcp-keepalive 300
+timeout 0
+maxclients {{ redis_maxclients }}
+{% if redis_password != '' %}
+# --- auth --------------------------------------------------------------------
+requirepass {{ redis_password }}
+masterauth {{ redis_password }}
+{% endif %}
+{% if redis_mode == 'ha' %}
+replica-announce-ip {{ rd_addr }}
+replica-announce-port {{ redis_port }}
+{% endif %}
+
+# --- memory ------------------------------------------------------------------
+maxmemory {{ rd_maxmemory_mb }}mb
+maxmemory-policy {{ redis_maxmemory_policy }}
+maxmemory-samples 5
+lazyfree-lazy-eviction yes
+lazyfree-lazy-expire yes
+lazyfree-lazy-server-del yes
+lazyfree-lazy-user-del yes
+replica-lazy-flush yes
+{% if redis_io_threads | int > 1 %}
+io-threads {{ redis_io_threads }}
+io-threads-do-reads yes
+{% endif %}
+
+# --- persistence -------------------------------------------------------------
+dir {{ redis_data_dir }}
+save {{ redis_rdb_save }}
+stop-writes-on-bgsave-error yes
+rdbcompression yes
+rdbchecksum yes
+appendonly {{ 'yes' if redis_appendonly else 'no' }}
+appendfsync {{ redis_appendfsync }}
+aof-use-rdb-preamble yes
+auto-aof-rewrite-percentage 100
+auto-aof-rewrite-min-size {{ redis_aof_rewrite_min_size }}
+
+# --- replication -------------------------------------------------------------
+replica-read-only yes
+replica-serve-stale-data yes
+repl-diskless-sync yes
+repl-diskless-sync-delay 5
+repl-backlog-size {{ redis_repl_backlog_size }}
+repl-timeout 60
+{% if redis_min_replicas_to_write | int > 0 %}
+min-replicas-to-write {{ redis_min_replicas_to_write }}
+min-replicas-max-lag {{ redis_min_replicas_max_lag }}
+{% endif %}
+
+# --- logging / diagnostics ---------------------------------------------------
+loglevel {{ redis_loglevel }}
+logfile {{ redis_log_file }}
+slowlog-log-slower-than {{ redis_slowlog_threshold_us }}
+slowlog-max-len 1024
+latency-monitor-threshold 100
+
+{% if rd_ver_major | int >= 7 %}
+# --- hardening (Redis 7+) ----------------------------------------------------
+enable-debug-command no
+enable-protected-configs no
+enable-module-command no
+{% endif %}
+{% for k, v in redis_extra_params.items() %}
+{{ k }} {{ v }}
+{% endfor %}

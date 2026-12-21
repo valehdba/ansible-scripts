@@ -1,0 +1,20 @@
+---
+# Sentinel rewrites sentinel.conf at runtime (known replicas, epochs, myid). It is therefore rendered
+# only when our marker is missing, or on demand with -e redis_sentinel_rewrite=true.
+- name: Check for managed marker in sentinel.conf
+  ansible.builtin.command: grep -q "ANSIBLE-MANAGED" /etc/redis/sentinel.conf
+  register: rd_sentinel_marker
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Render sentinel.conf
+  ansible.builtin.template:
+    src: sentinel.conf.j2
+    dest: /etc/redis/sentinel.conf
+    owner: redis
+    mode: "0640"
+    backup: true
+  no_log: true
+  notify: Restart sentinel
+  when: rd_sentinel_marker.rc != 0 or redis_sentinel_rewrite | bool

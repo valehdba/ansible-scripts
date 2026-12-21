@@ -1,0 +1,69 @@
+---
+- name: Install prerequisite packages
+  ansible.builtin.package:
+    name: "{{ redis_prereq_packages }}"
+    state: present
+
+- name: Official Redis repository (RHEL family)
+  when: ansible_os_family == 'RedHat' and redis_install_source == 'official'
+  block:
+    - name: Import Redis GPG key
+      ansible.builtin.rpm_key:
+        key: https://packages.redis.io/gpg
+        state: present
+
+    - name: Add Redis yum repository
+      ansible.builtin.yum_repository:
+        name: redis
+        description: Redis
+        baseurl: "https://packages.redis.io/rpm/rhel{{ ansible_distribution_major_version }}"
+        gpgcheck: true
+        gpgkey: https://packages.redis.io/gpg
+        enabled: true
+
+- name: Official Redis repository (Debian family)
+  when: ansible_os_family == 'Debian' and redis_install_source == 'official'
+  block:
+    - name: Install Redis signing key
+      ansible.builtin.get_url:
+        url: https://packages.redis.io/gpg
+        dest: /usr/share/keyrings/redis-archive-keyring.asc
+        mode: "0644"
+
+    - name: Add Redis apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.asc] https://packages.redis.io/deb {{ ansible_distribution_release }} main"
+        filename: redis
+        state: present
+        update_cache: true
+
+- name: Install Redis server packages
+  ansible.builtin.package:
+    name: "{{ redis_server_packages | map('regex_replace', '$', rd_pin) | list }}"
+    state: present
+  vars:
+    rd_pin: "{{ (redis_pkg_sep ~ redis_version ~ '*') if redis_version != '' else '' }}"
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: rd_is_server
+
+- name: Install Redis Sentinel packages
+  ansible.builtin.package:
+    name: "{{ redis_sentinel_packages | map('regex_replace', '$', rd_pin) | list }}"
+    state: present
+  vars:
+    rd_pin: "{{ (redis_pkg_sep ~ redis_version ~ '*') if redis_version != '' else '' }}"
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: rd_is_sentinel and not rd_is_server
+
+- name: Detect installed Redis version
+  ansible.builtin.command: redis-server --version
+  register: rd_version_out
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Set Redis major version (assume 7 when it cannot be detected, e.g. --check)
+  ansible.builtin.set_fact:
+    rd_ver_major: "{{ (rd_version_out.stdout | regex_search('v=([0-9]+)', '\\1') | first) | int if rd_version_out.rc == 0 and (rd_version_out.stdout | regex_search('v=([0-9]+)')) else 7 }}"

@@ -1,0 +1,45 @@
+---
+- name: Assert mode, platform and parameters
+  ansible.builtin.assert:
+    that:
+      - redis_mode in ['single', 'ha']
+      - redis_install_source in ['official', 'distro']
+      - ansible_os_family in ['RedHat', 'Debian']
+      - redis_data_dir is match('^/.+')
+      - redis_data_dir not in ['/', '/var', '/var/lib']
+      - redis_maxmemory_percent | int > 0 and redis_maxmemory_percent | int <= 80
+      - redis_appendfsync in ['always', 'everysec', 'no']
+    fail_msg: "Unsupported OS or invalid variable value (see role defaults)."
+
+- name: Assert single-mode topology
+  ansible.builtin.assert:
+    that: rd_is_server
+    fail_msg: "{{ inventory_hostname }} is not in the [redis] group; single mode needs data nodes only."
+  when: redis_mode == 'single'
+
+- name: Assert HA topology and password
+  ansible.builtin.assert:
+    that:
+      - rd_nodes | length >= 2
+      - rd_sentinels | length in [3, 5]
+      - redis_password | length >= 16
+    fail_msg: >-
+      HA needs >= 2 hosts in [redis], 3 or 5 hosts in [redis_sentinel] and redis_password (>= 16 chars, from Vault).
+  when: redis_mode == 'ha'
+  no_log: true
+
+- name: Assert password when listening beyond localhost
+  ansible.builtin.assert:
+    that: redis_password | length >= 16
+    fail_msg: "redis_bind is not loopback-only: set redis_password (>= 16 chars, from Vault)."
+  when: rd_is_server and redis_bind is not match('^127\.0\.0\.1( -::1)?$')
+  no_log: true
+
+- name: Warn about SELinux and custom data directory
+  ansible.builtin.debug:
+    msg: "SELinux is enforcing and a custom redis_data_dir is used; make sure the policy/labels allow redis to use it."
+  when:
+    - rd_is_server
+    - redis_data_dir != '/var/lib/redis'
+    - ansible_selinux.status | default('disabled') == 'enabled'
+    - ansible_selinux.mode | default('') == 'enforcing'

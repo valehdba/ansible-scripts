@@ -1,0 +1,53 @@
+---
+# Packaged redis.conf is kept; our settings live in redis-managed.conf, pulled in by ONE include line
+# appended at the end (last value wins). Sentinel rewrites redis.conf at failover (replicaof), so that
+# file must stay writable by the redis user and is never re-rendered by this role.
+- name: Config directory must be writable by redis (Sentinel CONFIG REWRITE)
+  ansible.builtin.file:
+    path: /etc/redis
+    state: directory
+    owner: redis
+    mode: u+rwx
+
+- name: Create data directory
+  ansible.builtin.file:
+    path: "{{ redis_data_dir }}"
+    state: directory
+    owner: redis
+    group: redis
+    mode: "0750"
+
+- name: Render managed settings
+  ansible.builtin.template:
+    src: redis-managed.conf.j2
+    dest: /etc/redis/redis-managed.conf
+    owner: redis
+    mode: "0640"
+    backup: true
+  no_log: true
+  notify: Restart redis
+
+- name: Include managed settings from redis.conf
+  ansible.builtin.lineinfile:
+    path: /etc/redis/redis.conf
+    line: "include /etc/redis/redis-managed.conf"
+    regexp: "^include /etc/redis/redis-managed\\.conf$"
+    insertafter: EOF
+    owner: redis
+    mode: u+rw
+    backup: true
+  register: rd_include
+  notify: Restart redis
+
+# Written only on the very first configuration run. Afterwards Sentinel owns the replication topology.
+- name: Initial replication topology (replicas only, first run)
+  ansible.builtin.lineinfile:
+    path: /etc/redis/redis.conf
+    line: "replicaof {{ hostvars[rd_initial_master].rd_addr }} {{ redis_port }}"
+    regexp: "^replicaof "
+    insertafter: EOF
+  when:
+    - redis_mode == 'ha'
+    - inventory_hostname != rd_initial_master
+    - rd_include is changed
+  notify: Restart redis
