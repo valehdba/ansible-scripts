@@ -1,0 +1,20 @@
+{% macro q(s) %}{{ s | replace('\\', '\\\\') | replace("'", "''") }}{% endmacro %}
+-- Managed by Ansible. Idempotent hardening and account setup.
+DROP USER IF EXISTS ''@'localhost';
+DROP USER IF EXISTS ''@'{{ ansible_hostname }}';
+DROP USER IF EXISTS 'root'@'%';
+{% if mariadb_root_password != '' %}
+ALTER USER 'root'@'localhost' IDENTIFIED VIA unix_socket OR mysql_native_password USING PASSWORD('{{ q(mariadb_root_password) }}');
+{% endif %}
+{% if mariadb_admin_password != '' %}
+{% for h in mariadb_admin_hosts %}
+CREATE USER IF NOT EXISTS '{{ mariadb_admin_user }}'@'{{ h }}' IDENTIFIED BY '{{ q(mariadb_admin_password) }}';
+ALTER USER '{{ mariadb_admin_user }}'@'{{ h }}' IDENTIFIED BY '{{ q(mariadb_admin_password) }}';
+GRANT ALL PRIVILEGES ON *.* TO '{{ mariadb_admin_user }}'@'{{ h }}' WITH GRANT OPTION;
+{% endfor %}
+{% endif %}
+{% if maria_is_ha and mariadb_sst_method == 'mariabackup' %}
+CREATE USER IF NOT EXISTS '{{ mariadb_sst_user }}'@'localhost' IDENTIFIED BY '{{ q(mariadb_sst_password) }}';
+ALTER USER '{{ mariadb_sst_user }}'@'localhost' IDENTIFIED BY '{{ q(mariadb_sst_password) }}';
+GRANT RELOAD, PROCESS, LOCK TABLES, REPLICATION CLIENT, BINLOG MONITOR ON *.* TO '{{ mariadb_sst_user }}'@'localhost';
+{% endif %}

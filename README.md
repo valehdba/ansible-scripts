@@ -64,3 +64,17 @@ ansible-playbook playbooks/redis_install.yml --tags rollback -e redis_mode=singl
 Settings go to `/etc/redis/redis-managed.conf` (one `include` line is appended to the packaged `redis.conf`).
 Sentinel owns `sentinel.conf` and the replication topology after the first run. Variables: `roles/redis/defaults/main.yml`.
 Tags: `packages`, `os_tuning`, `firewall`, `configure`, `sentinel`, `service`, `rollback`.
+
+## MariaDB install (`roles/mariadb`)
+
+Single instance or HA (**Galera Cluster**, 3+ odd nodes), RHEL family and Debian/Ubuntu, official MariaDB repositories.
+Inventory: `[mariadb]` (first host in sorted order bootstraps the cluster).
+
+```bash
+ansible-playbook playbooks/mariadb_install.yml --check --diff -e mariadb_mode=single
+ansible-playbook playbooks/mariadb_install.yml -e mariadb_mode=ha -e @secrets.yml   # Vault: mariadb_admin_password, mariadb_sst_password
+ansible-playbook playbooks/mariadb_install.yml --tags rollback -e mariadb_mode=single   # data untouched
+```
+
+Settings are written only to `NN-ansible-<group>.cnf` drop-ins (packaged config is untouched); overrides go to `99-ansible-overrides.cnf`.
+Variables: `roles/mariadb/defaults/main.yml`. Tags: `packages`, `os_tuning`, `security`, `datadir`, `configure`, `service`, `rollback`.

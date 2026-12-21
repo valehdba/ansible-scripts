@@ -1,0 +1,44 @@
+---
+- name: Topology
+  ansible.builtin.set_fact:
+    maria_addr: "{{ mariadb_address }}"
+    maria_nodes: "{{ groups['mariadb'] | default([]) | sort }}"
+    maria_is_ha: "{{ mariadb_mode == 'ha' }}"
+
+- name: Derived values
+  ansible.builtin.set_fact:
+    maria_bootstrap: "{{ maria_nodes | first | default('') }}"
+    maria_is_bootstrap: "{{ inventory_hostname == (maria_nodes | first | default('')) }}"
+    maria_server_id: "{{ (maria_nodes.index(inventory_hostname) + 1) if inventory_hostname in maria_nodes else 1 }}"
+    maria_node_ips: >-
+      {% set o = [] %}{% for h in maria_nodes %}{% set _ = o.append(hostvars[h].maria_addr | default(hostvars[h].ansible_host | default(h))) %}{% endfor %}{{ o }}
+    maria_bp_mb: >-
+      {{ (mariadb_innodb_bp_mb | int) if (mariadb_innodb_bp_mb | int) > 0
+         else ((ansible_memtotal_mb | int) * (mariadb_innodb_bp_percent | int) / 100) | int }}
+    maria_slave_threads: >-
+      {{ (mariadb_galera_slave_threads | int) if (mariadb_galera_slave_threads | int) > 0
+         else [ansible_processor_vcpus | int, 8] | min }}
+
+- name: InnoDB redo log size
+  ansible.builtin.set_fact:
+    maria_log_file_mb: >-
+      {{ (mariadb_innodb_log_file_mb | int) if (mariadb_innodb_log_file_mb | int) > 0
+         else [[((maria_bp_mb | int) / 4) | int, 512] | max, 4096] | min }}
+
+# Only the NAMES are stored here: the values of the groups are templated lazily at render time
+# (e.g. the Galera provider path is only known after the packages are installed).
+- name: Active parameter group names
+  ansible.builtin.set_fact:
+    maria_active_group_names: >-
+      {{ mariadb_param_groups.keys() | list
+         | reject('equalto', 'galera' if not maria_is_ha else '__none__')
+         | reject('equalto', 'binlog' if (not mariadb_binlog_enable and not maria_is_ha) else '__none__') | list }}
+
+- name: Is this the first configuration run on this host?
+  ansible.builtin.stat:
+    path: "{{ maria_confd }}/90-ansible-server.cnf"
+  register: maria_cfg_stat
+
+- name: Remember first-run state
+  ansible.builtin.set_fact:
+    maria_first_config: "{{ not maria_cfg_stat.stat.exists }}"

@@ -1,0 +1,109 @@
+---
+- name: Kernel sysctl settings
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value | string }}"
+    sysctl_file: /etc/sysctl.d/30-mariadb.conf
+    sysctl_set: true
+    state: present
+    reload: true
+  loop: "{{ maria_sysctl | dict2items }}"
+  vars:
+    maria_sysctl:
+      vm.swappiness: 1
+      fs.aio-max-nr: 1048576
+      fs.file-max: 2097152
+      net.core.somaxconn: 4096
+      net.ipv4.tcp_max_syn_backlog: 4096
+      net.ipv4.tcp_keepalive_time: 300
+      net.ipv4.ip_local_port_range: "10000 65535"
+  when: mariadb_tune_sysctl
+
+- name: Disable transparent huge pages at boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/mariadb-thp.service
+    content: |
+      # Managed by Ansible
+      [Unit]
+      Description=Disable Transparent Huge Pages (MariaDB)
+      DefaultDependencies=no
+      After=sysinit.target local-fs.target
+      Before=basic.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/sh -c 'echo never > /sys/kernel/mm/transparent_hugepage/enabled; echo never > /sys/kernel/mm/transparent_hugepage/defrag'
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=basic.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  when: mariadb_tune_thp
+
+- name: Apply unit changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start THP unit
+  ansible.builtin.systemd:
+    name: mariadb-thp.service
+    enabled: true
+    state: started
+  when: mariadb_tune_thp
+
+- name: Resource limits for the mysql user
+  ansible.builtin.copy:
+    dest: /etc/security/limits.d/30-mariadb.conf
+    content: |
+      # Managed by Ansible
+      mysql soft nofile {{ mariadb_nofile }}
+      mysql hard nofile {{ mariadb_nofile }}
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create systemd override directory
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ maria_service }}.service.d"
+    state: directory
+    mode: "0755"
+
+# Packaged units sandbox the filesystem on some distros, so a custom data dir must be whitelisted.
+- name: Systemd override (limits, custom data directory)
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ maria_service }}.service.d/10-mariadb-managed.conf"
+    content: |
+      # Managed by Ansible
+      [Service]
+      LimitNOFILE={{ mariadb_nofile }}
+      {% if mariadb_data_dir != '/var/lib/mysql' %}
+      ReadWritePaths={{ mariadb_data_dir }} {{ maria_log_dir }}
+      {% endif %}
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Mark restart needed
+
+- name: I/O scheduler udev rule (SSD/NVMe)
+  ansible.builtin.copy:
+    dest: /etc/udev/rules.d/60-mariadb-io.rules
+    content: |
+      # Managed by Ansible
+      ACTION=="add|change", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{queue/scheduler}="none"
+      ACTION=="add|change", KERNEL=="sd[a-z]|vd[a-z]", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload udev
+  when: mariadb_tune_io_scheduler
+
+- name: Time synchronisation (chrony)
+  ansible.builtin.systemd:
+    name: "{{ maria_chrony_service }}"
+    enabled: true
+    state: started
+  when: mariadb_manage_chrony

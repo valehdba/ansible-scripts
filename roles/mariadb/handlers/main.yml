@@ -1,0 +1,14 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Reload udev
+  ansible.builtin.shell: |
+    if command -v udevadm >/dev/null 2>&1; then udevadm control --reload && udevadm trigger --subsystem-match=block --action=change; fi
+  changed_when: true
+
+# Restarts are performed in service.yml, one node at a time (Galera), once all handlers have run.
+- name: Mark restart needed
+  ansible.builtin.set_fact:
+    maria_restart_needed: true

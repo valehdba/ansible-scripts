@@ -1,0 +1,59 @@
+---
+# Custom data directory: supported on a fresh install only. Existing data is never moved or deleted.
+- name: Custom data directory
+  when: mariadb_data_dir != '/var/lib/mysql'
+  block:
+    - name: Check custom data directory state
+      ansible.builtin.stat:
+        path: "{{ mariadb_data_dir }}/mysql"
+      register: maria_custom_initialised
+
+    - name: Create data directory
+      ansible.builtin.file:
+        path: "{{ mariadb_data_dir }}"
+        state: directory
+        owner: mysql
+        group: mysql
+        mode: "0750"
+
+    - name: Apply SELinux context to data directory
+      ansible.builtin.command: "restorecon -R {{ mariadb_data_dir }}"
+      changed_when: false
+      when:
+        - mariadb_manage_selinux
+        - ansible_os_family == 'RedHat'
+        - ansible_selinux.status | default('disabled') == 'enabled'
+
+    - name: Allow the data directory in the AppArmor profile (Debian family)
+      when: ansible_os_family == 'Debian'
+      block:
+        - name: Check for the mariadbd AppArmor profile
+          ansible.builtin.stat:
+            path: /etc/apparmor.d/usr.sbin.mariadbd
+          register: maria_apparmor
+
+        - name: Local AppArmor override
+          ansible.builtin.copy:
+            dest: /etc/apparmor.d/local/usr.sbin.mariadbd
+            content: |
+              # Managed by Ansible
+              {{ mariadb_data_dir }}/ r,
+              {{ mariadb_data_dir }}/** rwk,
+            owner: root
+            group: root
+            mode: "0644"
+          register: maria_apparmor_local
+          when: maria_apparmor.stat.exists
+
+        - name: Reload AppArmor profile
+          ansible.builtin.shell: |
+            if command -v apparmor_parser >/dev/null 2>&1; then apparmor_parser -r /etc/apparmor.d/usr.sbin.mariadbd; fi
+          changed_when: true
+          when: maria_apparmor.stat.exists and maria_apparmor_local is changed
+
+    # Galera joiners receive their data through SST, only the first/single node needs initialising.
+    - name: Initialise the data directory
+      ansible.builtin.command:
+        argv: [mariadb-install-db, --user=mysql, "--datadir={{ mariadb_data_dir }}", --skip-test-db]
+        creates: "{{ mariadb_data_dir }}/mysql"
+      when: not maria_is_ha or maria_is_bootstrap

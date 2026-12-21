@@ -1,0 +1,10 @@
+# Managed by Ansible (role: mariadb) - group: {{ item.key }}. Do not edit by hand.
+# Packaged config files are untouched; later files in this directory win over earlier ones.
+[mysqld]
+{% for key, value in item.value.params.items() %}
+{% if value is string and (';' in value or ' ' in value) %}
+{{ key }} = "{{ value }}"
+{% else %}
+{{ key }} = {{ value }}
+{% endif %}
+{% endfor %}

@@ -1,0 +1,11 @@
+---
+maria_service: mariadb
+maria_confd: /etc/mysql/mariadb.conf.d
+maria_log_dir: /var/log/mysql
+maria_chrony_service: chrony
+maria_prereq_packages: [apt-transport-https, ca-certificates, curl, gnupg, chrony, rsync, socat]
+maria_pkg_sep: "=1:"
+maria_packages: [mariadb-server, mariadb-client, mariadb-backup]
+maria_galera_packages: [galera-4]
+maria_galera_provider_candidates: [/usr/lib/galera/libgalera_smm.so, /usr/lib/galera-4/libgalera_smm.so]
+maria_error_log: error.log

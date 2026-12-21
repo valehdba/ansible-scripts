@@ -1,0 +1,92 @@
+---
+- name: Refresh apt cache (Debian family)
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == 'Debian'
+
+- name: Install prerequisite packages
+  ansible.builtin.package:
+    name: "{{ maria_prereq_packages }}"
+    state: present
+
+- name: Official MariaDB repository (RHEL family)
+  when: ansible_os_family == 'RedHat'
+  block:
+    - name: Import MariaDB GPG key
+      ansible.builtin.rpm_key:
+        key: https://rpm.mariadb.org/RPM-GPG-KEY-MariaDB
+        state: present
+
+    - name: Add MariaDB yum repository
+      ansible.builtin.yum_repository:
+        name: mariadb
+        description: "MariaDB {{ mariadb_version }}"
+        baseurl: "https://rpm.mariadb.org/{{ mariadb_version }}/rhel/$releasever/$basearch"
+        gpgkey: https://rpm.mariadb.org/RPM-GPG-KEY-MariaDB
+        gpgcheck: true
+        enabled: true
+
+    - name: Disable distro MariaDB/MySQL module streams that would shadow the repository
+      ansible.builtin.command: dnf -qy module disable mariadb mysql
+      register: maria_module_disable
+      changed_when: "'Disabling' in maria_module_disable.stdout"
+      failed_when: false
+      check_mode: false
+
+- name: Official MariaDB repository (Debian family)
+  when: ansible_os_family == 'Debian'
+  block:
+    - name: Create keyrings directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Install MariaDB signing key
+      ansible.builtin.get_url:
+        url: https://mariadb.org/mariadb_release_signing_key.pgp
+        dest: /etc/apt/keyrings/mariadb-keyring.pgp
+        mode: "0644"
+
+    - name: Add MariaDB apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/mariadb-keyring.pgp] https://mirror.mariadb.org/repo/{{ mariadb_version }}/{{ ansible_distribution | lower }} {{ ansible_distribution_release }} main"
+        filename: mariadb
+        state: present
+        update_cache: true
+
+# Debian packages start (and initialise) a default instance on install. HA hosts stop it again
+# before their final config is written so that Galera can bootstrap / join cleanly.
+- name: Install MariaDB packages
+  ansible.builtin.package:
+    name: "{{ maria_packages | map('regex_replace', '$', maria_pin) | list }}"
+    state: present
+  vars:
+    maria_pin: "{{ (maria_pkg_sep ~ mariadb_package_version ~ '*') if mariadb_package_version != '' else '' }}"
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
+- name: Install Galera
+  ansible.builtin.package:
+    name: "{{ maria_galera_packages }}"
+    state: present
+  when: maria_is_ha
+
+- name: Locate the Galera provider library
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ maria_galera_provider_candidates }}"
+  register: maria_provider_stat
+  when: maria_is_ha and not ansible_check_mode
+
+- name: Select the Galera provider library
+  ansible.builtin.set_fact:
+    maria_galera_provider: "{{ (maria_provider_stat.results | selectattr('stat.exists') | map(attribute='item') | list | first) }}"
+  when: maria_is_ha and not ansible_check_mode
+
+- name: Stop the default instance on first HA configuration
+  ansible.builtin.systemd:
+    name: "{{ maria_service }}"
+    state: stopped
+  when: maria_is_ha and maria_first_config and not ansible_check_mode

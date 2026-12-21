@@ -1,0 +1,151 @@
+---
+- name: Apply pending unit/config handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Remember whether the service was already running
+  ansible.builtin.command: "systemctl is-active {{ maria_service }}"
+  register: maria_was_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# ---- single instance ----------------------------------------------------------------------------
+- name: Restart to apply configuration (single)
+  ansible.builtin.systemd:
+    name: "{{ maria_service }}"
+    state: restarted
+    enabled: true
+    daemon_reload: true
+  when: not maria_is_ha and (maria_restart_needed | default(false)) and not ansible_check_mode
+
+- name: Ensure MariaDB is started (single)
+  ansible.builtin.systemd:
+    name: "{{ maria_service }}"
+    state: started
+    enabled: true
+  when: not maria_is_ha and not ansible_check_mode
+
+# ---- Galera: bootstrap node ---------------------------------------------------------------------
+- name: Galera bootstrap or rejoin on the first node
+  when: maria_is_ha and maria_is_bootstrap and maria_was_active.stdout != 'active' and not ansible_check_mode
+  block:
+    - name: Is any other node already part of a running cluster?
+      ansible.builtin.command:
+        argv: [timeout, "3", bash, -c, "exec 3<>/dev/tcp/{{ item }}/4567"]
+      loop: "{{ maria_node_ips | reject('equalto', maria_addr) | list }}"
+      register: maria_peers
+      changed_when: false
+      failed_when: false
+
+    - name: Bootstrap a new cluster (no peer is listening on the Galera port)
+      ansible.builtin.command: galera_new_cluster
+      when: maria_peers.results | selectattr('rc', 'equalto', 0) | list | length == 0
+
+    - name: Join the running cluster
+      ansible.builtin.systemd:
+        name: "{{ maria_service }}"
+        state: started
+      when: maria_peers.results | selectattr('rc', 'equalto', 0) | list | length > 0
+
+    - name: Enable service
+      ansible.builtin.systemd:
+        name: "{{ maria_service }}"
+        enabled: true
+
+# ---- accounts and hardening (single node, or Galera bootstrap node; replicated to the others) --------
+- name: Accounts and hardening
+  when: mariadb_apply_hardening and (not maria_is_ha or maria_is_bootstrap) and not ansible_check_mode
+  block:
+    - name: Wait for the local server
+      ansible.builtin.command: mariadb --protocol=socket -e "SELECT 1"
+      register: maria_local_up
+      changed_when: false
+      retries: 30
+      delay: 2
+      until: maria_local_up.rc == 0
+
+    - name: Apply accounts and hardening SQL
+      ansible.builtin.command: mariadb --protocol=socket
+      args:
+        stdin: "{{ lookup('ansible.builtin.template', 'hardening.sql.j2') }}"
+      changed_when: false
+      no_log: true
+
+    - name: Is the 'test' database present?
+      ansible.builtin.command: mariadb --protocol=socket -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = 'test'"
+      register: maria_test_db
+      changed_when: false
+
+    - name: Warn about the test database
+      ansible.builtin.debug:
+        msg: "Database 'test' exists. It is not dropped automatically; set mariadb_remove_test_db=true to drop it."
+      when: maria_test_db.stdout | trim == '1' and not mariadb_remove_test_db
+
+    - name: Drop the test database (explicitly enabled)
+      ansible.builtin.command: mariadb --protocol=socket -e "DROP DATABASE IF EXISTS test"
+      changed_when: maria_test_db.stdout | trim == '1'
+      when: mariadb_remove_test_db
+
+# ---- Galera: other nodes join one at a time (each needs a donor for SST) -----------------------------
+- name: Start the other Galera nodes
+  ansible.builtin.systemd:
+    name: "{{ maria_service }}"
+    state: started
+    enabled: true
+  throttle: 1
+  when: maria_is_ha and not maria_is_bootstrap and maria_was_active.stdout != 'active' and not ansible_check_mode
+
+# ---- Galera: rolling restart on configuration changes (nodes that were already running) ------------------
+- name: Rolling restart, one node at a time
+  when: maria_is_ha and maria_was_active.stdout == 'active' and (maria_restart_needed | default(false)) and not ansible_check_mode
+  throttle: 1
+  block:
+    - name: Restart node
+      ansible.builtin.systemd:
+        name: "{{ maria_service }}"
+        state: restarted
+
+    - name: Wait until the node is Synced
+      ansible.builtin.command: mariadb --protocol=socket -N -e "SHOW GLOBAL STATUS LIKE 'wsrep_local_state_comment'"
+      register: maria_sync
+      changed_when: false
+      retries: 60
+      delay: 5
+      until: "'Synced' in maria_sync.stdout"
+
+# ---- verification ---------------------------------------------------------------------------------------
+- name: Verification
+  when: not ansible_check_mode
+  block:
+    - name: Server version and key settings
+      ansible.builtin.command: >-
+        mariadb --protocol=socket -N -e
+        "SELECT VERSION(), @@innodb_buffer_pool_size, @@character_set_server, @@bind_address, @@datadir"
+      register: maria_info
+      changed_when: false
+      retries: 30
+      delay: 2
+      until: maria_info.rc == 0
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} ({{ mariadb_mode }}): {{ maria_info.stdout }}"
+
+    - name: Verify Galera cluster state
+      when: maria_is_ha
+      block:
+        - name: Read wsrep status
+          ansible.builtin.command: >-
+            mariadb --protocol=socket -N -e
+            "SHOW GLOBAL STATUS WHERE Variable_name IN ('wsrep_cluster_size','wsrep_local_state_comment','wsrep_ready')"
+          register: maria_wsrep
+          changed_when: false
+          retries: 30
+          delay: 5
+          until: >-
+            ('wsrep_cluster_size\t' ~ (maria_nodes | length)) in maria_wsrep.stdout
+            and 'Synced' in maria_wsrep.stdout and 'wsrep_ready\tON' in maria_wsrep.stdout
+
+        - name: Show cluster state
+          ansible.builtin.debug:
+            msg: "{{ inventory_hostname }}: {{ maria_wsrep.stdout_lines | join(' | ') }}"

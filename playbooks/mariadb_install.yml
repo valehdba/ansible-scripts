@@ -1,0 +1,23 @@
+---
+# Install and configure MariaDB (RHEL family + Debian/Ubuntu).
+#
+# Inventory group:
+#   [mariadb]   1 host for single; 3, 5, ... (odd) hosts for ha = Galera Cluster (first host in sorted order bootstraps)
+#
+# The mode is asked interactively; skip the prompt with -e mariadb_mode=single|ha
+#   ansible-playbook playbooks/mariadb_install.yml --check --diff -e mariadb_mode=single
+#   ansible-playbook playbooks/mariadb_install.yml -e mariadb_mode=ha -e @secrets.yml
+# Secrets (Ansible Vault, never commit): mariadb_admin_password, mariadb_sst_password (ha)
+# Rollback (stops service, removes our config/tuning; data is NOT touched):
+#   ansible-playbook playbooks/mariadb_install.yml --tags rollback -e mariadb_mode=single
+- name: Install MariaDB
+  hosts: mariadb
+  become: true
+  gather_facts: true
+  vars_prompt:
+    - name: mariadb_mode
+      prompt: "Install mode: single (one instance) or ha (Galera cluster, 3+ nodes)"
+      default: single
+      private: false
+  roles:
+    - role: mariadb

@@ -1,0 +1,88 @@
+---
+- name: Ensure drop-in directory exists
+  ansible.builtin.file:
+    path: "{{ maria_confd }}"
+    state: directory
+    mode: "0755"
+
+- name: Ensure log directory exists
+  ansible.builtin.file:
+    path: "{{ maria_log_dir }}"
+    state: directory
+    owner: mysql
+
+- name: Render parameter group drop-ins
+  ansible.builtin.template:
+    src: conf-group.cnf.j2
+    dest: "{{ maria_confd }}/{{ item.value.prefix }}-ansible-{{ item.key }}.cnf"
+    owner: root
+    group: mysql
+    mode: "0640"
+    backup: true
+  loop: "{{ mariadb_param_groups | dict2items | selectattr('key', 'in', maria_active_group_names) | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+  notify: Mark restart needed
+
+- name: Render user overrides drop-in (loaded last, wins over all groups)
+  ansible.builtin.template:
+    src: conf-group.cnf.j2
+    dest: "{{ maria_confd }}/99-ansible-overrides.cnf"
+    owner: root
+    group: mysql
+    mode: "0640"
+    backup: true
+  vars:
+    item: { key: overrides, value: { params: "{{ mariadb_params_override }}" } }
+  notify: Mark restart needed
+
+- name: Galera SST credentials (secret drop-in)
+  ansible.builtin.copy:
+    dest: "{{ maria_confd }}/96-ansible-sst.cnf"
+    content: |
+      # Managed by Ansible. Contains a secret.
+      [mysqld]
+      wsrep_sst_auth = {{ mariadb_sst_user }}:{{ mariadb_sst_password }}
+    owner: root
+    group: mysql
+    mode: "0640"
+    backup: true
+  no_log: true
+  notify: Mark restart needed
+  when: maria_is_ha and mariadb_sst_method == 'mariabackup'
+
+- name: Remove Galera drop-ins in single mode
+  ansible.builtin.file:
+    path: "{{ maria_confd }}/{{ item }}"
+    state: absent
+  loop: [95-ansible-galera.cnf, 96-ansible-sst.cnf]
+  notify: Mark restart needed
+  when: not maria_is_ha
+
+- name: Remove binlog drop-in when binary logging is disabled
+  ansible.builtin.file:
+    path: "{{ maria_confd }}/93-ansible-binlog.cnf"
+    state: absent
+  notify: Mark restart needed
+  when: not mariadb_binlog_enable and not maria_is_ha
+
+- name: Slow query log rotation
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/mariadb-slow-managed
+    content: |
+      # Managed by Ansible
+      {{ maria_log_dir }}/mariadb-slow.log {
+          daily
+          rotate {{ mariadb_log_retention_days }}
+          compress
+          delaycompress
+          missingok
+          notifempty
+          create 0640 mysql mysql
+          postrotate
+              if command -v mariadb-admin >/dev/null 2>&1; then mariadb-admin --protocol=socket flush-logs slow >/dev/null 2>&1 || true; fi
+          endscript
+      }
+    owner: root
+    group: root
+    mode: "0644"

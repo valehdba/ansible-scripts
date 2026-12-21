@@ -1,0 +1,84 @@
+---
+- name: Build firewall rule set
+  ansible.builtin.set_fact:
+    maria_fw_rules: >-
+      {{ [{'port': mariadb_port, 'proto': 'tcp', 'sources': mariadb_allowed_cidrs}]
+         + ([{'port': 4567, 'proto': 'tcp', 'sources': maria_node_ips | map('regex_replace', '$', '/32') | list},
+             {'port': 4567, 'proto': 'udp', 'sources': maria_node_ips | map('regex_replace', '$', '/32') | list},
+             {'port': 4568, 'proto': 'tcp', 'sources': maria_node_ips | map('regex_replace', '$', '/32') | list},
+             {'port': 4444, 'proto': 'tcp', 'sources': maria_node_ips | map('regex_replace', '$', '/32') | list}] if maria_is_ha else []) }}
+
+- name: SELinux labelling (RHEL family)
+  when:
+    - mariadb_manage_selinux
+    - ansible_os_family == 'RedHat'
+    - ansible_selinux.status | default('disabled') == 'enabled'
+  block:
+    - name: Label data directory as mysqld_db_t
+      community.general.sefcontext:
+        target: "{{ mariadb_data_dir }}(/.*)?"
+        setype: mysqld_db_t
+        state: present
+      when: mariadb_data_dir != '/var/lib/mysql'
+
+    - name: Allow non-default MariaDB port
+      community.general.seport:
+        ports: "{{ mariadb_port }}"
+        proto: tcp
+        setype: mysqld_port_t
+        state: present
+      when: mariadb_port | int != 3306
+
+    - name: Allow Galera ports
+      community.general.seport:
+        ports: "{{ item.port }}"
+        proto: "{{ item.proto }}"
+        setype: mysqld_port_t
+        state: present
+      loop:
+        - {port: 4567, proto: tcp}
+        - {port: 4567, proto: udp}
+        - {port: 4568, proto: tcp}
+        - {port: 4444, proto: tcp}
+      when: maria_is_ha
+
+- name: Firewalld rules (RHEL family)
+  when: mariadb_manage_firewall and ansible_os_family == 'RedHat'
+  block:
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Allow MariaDB/Galera ports from allowed sources
+      ansible.posix.firewalld:
+        rich_rule: >-
+          rule family="{{ 'ipv6' if ':' in item.1 else 'ipv4' }}"
+          source address="{{ item.1 }}" port port="{{ item.0.port }}" protocol="{{ item.0.proto }}" accept
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ maria_fw_rules | subelements('sources') }}"
+      loop_control:
+        label: "{{ item.0.port }}/{{ item.0.proto }} <- {{ item.1 }}"
+      when: ansible_facts.services['firewalld.service'].state | default('stopped') == 'running'
+
+- name: UFW rules (Debian family)
+  when: mariadb_manage_firewall and ansible_os_family == 'Debian'
+  block:
+    - name: Check whether ufw is installed and active
+      ansible.builtin.shell: |
+        command -v ufw >/dev/null && ufw status | grep -q '^Status: active'
+      register: maria_ufw_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Allow MariaDB/Galera ports from allowed sources
+      community.general.ufw:
+        rule: allow
+        proto: "{{ item.0.proto }}"
+        port: "{{ item.0.port | string }}"
+        src: "{{ item.1 }}"
+      loop: "{{ maria_fw_rules | subelements('sources') }}"
+      loop_control:
+        label: "{{ item.0.port }}/{{ item.0.proto }} <- {{ item.1 }}"
+      when: maria_ufw_active.rc == 0

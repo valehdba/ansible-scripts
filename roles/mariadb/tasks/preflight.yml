@@ -1,0 +1,45 @@
+---
+- name: Assert mode, platform and parameters
+  ansible.builtin.assert:
+    that:
+      - mariadb_mode in ['single', 'ha']
+      - ansible_os_family in ['RedHat', 'Debian']
+      - mariadb_data_dir is match('^/.+')
+      - mariadb_data_dir not in ['/', '/var', '/var/lib']
+      - mariadb_sst_method in ['mariabackup', 'rsync']
+      - mariadb_innodb_bp_percent | int > 0 and mariadb_innodb_bp_percent | int <= 80
+      - mariadb_version is match('^[0-9]+\.[0-9]+$')
+    fail_msg: "Unsupported OS or invalid variable value (see role defaults)."
+
+- name: Assert single-mode topology
+  ansible.builtin.assert:
+    that: maria_nodes | length >= 1
+    fail_msg: "[mariadb] group is empty."
+  when: not maria_is_ha
+
+- name: Assert HA topology and secrets
+  ansible.builtin.assert:
+    that:
+      - maria_nodes | length >= 3
+      - maria_nodes | length % 2 == 1
+      - mariadb_admin_password | length >= 16
+      - mariadb_sst_method == 'rsync' or mariadb_sst_password | length >= 16
+    fail_msg: >-
+      Galera needs an odd number (>= 3) of hosts in [mariadb], mariadb_admin_password and (for mariabackup SST)
+      mariadb_sst_password (>= 16 chars, from Vault).
+  when: maria_is_ha
+  no_log: true
+
+- name: Assert password when listening beyond localhost
+  ansible.builtin.assert:
+    that: mariadb_admin_password | length >= 16
+    fail_msg: "bind address is not loopback: set mariadb_admin_password (>= 16 chars, from Vault)."
+  when: mariadb_bind_address not in ['127.0.0.1', '::1', 'localhost']
+  no_log: true
+
+- name: Warn about SELinux and custom data directory
+  ansible.builtin.debug:
+    msg: "SELinux is enforcing and a custom mariadb_data_dir is used; labels are applied by this role (mysqld_db_t)."
+  when:
+    - mariadb_data_dir != '/var/lib/mysql'
+    - ansible_selinux.status | default('disabled') == 'enabled'
