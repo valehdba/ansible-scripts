@@ -1,0 +1,32 @@
+# Managed by Ansible (role: patroni). Routes clients to the current primary / replicas using the Patroni REST API.
+global
+    maxconn 1000
+    log /dev/log local0
+
+defaults
+    log global
+    mode tcp
+    retries 2
+    timeout client 30m
+    timeout connect 4s
+    timeout server 30m
+    timeout check 5s
+
+listen primary
+    bind *:{{ patroni_haproxy_primary_port }}
+    option httpchk OPTIONS /primary
+    http-check expect status 200
+    default-server inter 3s fall 3 rise 2 on-marked-down shutdown-sessions
+{% for h in pat_nodes %}
+    server {{ h }} {{ hostvars[h].pat_addr | default(hostvars[h].ansible_host | default(h)) }}:{{ patroni_pg_port }} check port {{ patroni_rest_port }}
+{% endfor %}
+
+listen replicas
+    bind *:{{ patroni_haproxy_replica_port }}
+    balance roundrobin
+    option httpchk OPTIONS /replica
+    http-check expect status 200
+    default-server inter 3s fall 3 rise 2 on-marked-down shutdown-sessions
+{% for h in pat_nodes %}
+    server {{ h }} {{ hostvars[h].pat_addr | default(hostvars[h].ansible_host | default(h)) }}:{{ patroni_pg_port }} check port {{ patroni_rest_port }}
+{% endfor %}

@@ -1,0 +1,7 @@
+---
+pat_pg_bin_dir: "/usr/lib/postgresql/{{ patroni_pg_version }}/bin"
+pat_pg_home: /var/lib/postgresql
+pat_chrony_service: chrony
+pat_prereq_packages: [ca-certificates, gnupg, curl, chrony, python3, python3-venv, python3-pip, tar, gzip, sudo, locales, acl]
+pat_pg_packages: ["postgresql-{{ patroni_pg_version }}"]
+pat_haproxy_selinux: false

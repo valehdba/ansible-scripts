@@ -1,0 +1,20 @@
+---
+# Install an n-node PostgreSQL HA cluster: PostgreSQL (PGDG) + Patroni + etcd (DCS) + optional HAProxy.
+# RHEL family and Debian/Ubuntu.
+#
+# Inventory groups:
+#   [patroni]  PostgreSQL/Patroni nodes (n >= 2, 3 or more recommended). The first host (sorted) bootstraps the cluster.
+#   [etcd]     optional separate etcd hosts (odd: 3 or 5). If the group is empty, etcd runs on every [patroni] node.
+#
+#   ansible-playbook playbooks/patroni_install.yml --check --diff -e @secrets.yml
+#   ansible-playbook playbooks/patroni_install.yml -e @secrets.yml -e patroni_pg_version=16
+# Secrets (Ansible Vault, never commit): patroni_superuser_password, patroni_replication_password,
+#   patroni_rewind_password, patroni_restapi_password
+# Rollback (stops services, removes our config; PostgreSQL and etcd data are NOT touched):
+#   ansible-playbook playbooks/patroni_install.yml --tags rollback
+- name: Install Patroni cluster
+  hosts: patroni:etcd
+  become: true
+  gather_facts: true
+  roles:
+    - role: patroni

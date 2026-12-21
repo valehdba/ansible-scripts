@@ -1,0 +1,100 @@
+---
+- name: Apply pending unit/config handlers
+  ansible.builtin.meta: flush_handlers
+
+# ---- etcd (all members start together, they need a quorum) -------------------------------------------
+- name: Enable and start etcd
+  ansible.builtin.systemd:
+    name: etcd
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: pat_is_etcd and not ansible_check_mode
+
+- name: Wait for etcd client port
+  ansible.builtin.wait_for:
+    host: "{{ pat_addr }}"
+    port: "{{ patroni_etcd_client_port }}"
+    timeout: 120
+  when: pat_is_etcd and not ansible_check_mode
+
+- name: Check etcd cluster health
+  ansible.builtin.command: >-
+    etcdctl --endpoints={{ pat_etcd_ips | map('regex_replace', '^(.*)$', 'http://\1:' ~ patroni_etcd_client_port) | join(',') }}
+    endpoint health
+  register: pat_etcd_health
+  changed_when: false
+  retries: 20
+  delay: 3
+  until: pat_etcd_health.rc == 0
+  run_once: true
+  delegate_to: "{{ pat_etcd_nodes | first }}"
+  when: not ansible_check_mode
+
+# ---- Patroni: first node bootstraps, the others join one at a time (each one clones with pg_basebackup) -----
+- name: Start Patroni on the first node (cluster bootstrap)
+  ansible.builtin.systemd:
+    name: patroni
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: pat_is_patroni and pat_is_first and not ansible_check_mode
+
+- name: Wait until PostgreSQL runs on the first node
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ patroni_rest_port }}/health"
+    status_code: 200
+  register: pat_first_health
+  retries: 60
+  delay: 5
+  until: pat_first_health.status == 200
+  when: pat_is_patroni and pat_is_first and not ansible_check_mode
+
+- name: Start Patroni on the other nodes, one at a time
+  ansible.builtin.systemd:
+    name: patroni
+    enabled: true
+    state: started
+    daemon_reload: true
+  throttle: 1
+  when: pat_is_patroni and not pat_is_first and not ansible_check_mode
+
+- name: Wait until PostgreSQL runs on this node
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ patroni_rest_port }}/health"
+    status_code: 200
+  register: pat_node_health
+  retries: 90
+  delay: 5
+  until: pat_node_health.status == 200
+  when: pat_is_patroni and not pat_is_first and not ansible_check_mode
+
+# ---- HAProxy ----------------------------------------------------------------------------------------------
+- name: Enable and start HAProxy
+  ansible.builtin.systemd:
+    name: haproxy
+    enabled: true
+    state: started
+  when: pat_is_patroni and patroni_haproxy_enable and not ansible_check_mode
+
+# ---- verification -----------------------------------------------------------------------------------------
+- name: Verify the cluster
+  when: pat_is_patroni and not ansible_check_mode
+  block:
+    - name: Read cluster state from the Patroni REST API
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ patroni_rest_port }}/cluster"
+        return_content: true
+      register: pat_cluster
+      retries: 40
+      delay: 5
+      until: >-
+        pat_cluster.status == 200
+        and (pat_cluster.json.members | length) == (pat_nodes | length)
+        and (pat_cluster.json.members | selectattr('role', 'equalto', 'leader') | list | length) == 1
+        and (pat_cluster.json.members | selectattr('state', 'in', ['running', 'streaming']) | list | length) == (pat_nodes | length)
+
+    - name: Show cluster members
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {% for m in pat_cluster.json.members %}{{ m.name }}={{ m.role }}/{{ m.state }}{{ ', ' if not loop.last else '' }}{% endfor %}"
+      run_once: true

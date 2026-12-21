@@ -1,0 +1,76 @@
+# Managed by Ansible (role: patroni). Do not edit by hand.
+# The 'bootstrap.dcs' section is used ONCE, when the cluster is created. Later changes: patronictl edit-config.
+{% macro q(s) %}'{{ s | replace("'", "''") }}'{% endmacro %}
+scope: {{ patroni_cluster_name }}
+namespace: {{ patroni_namespace }}
+name: {{ inventory_hostname }}
+
+restapi:
+  listen: 0.0.0.0:{{ patroni_rest_port }}
+  connect_address: {{ pat_addr }}:{{ patroni_rest_port }}
+  authentication:
+    username: patroni
+    password: {{ q(patroni_restapi_password) }}
+
+etcd3:
+  hosts: {{ pat_etcd_ips | map('regex_replace', '$', ':' ~ patroni_etcd_client_port) | join(',') }}
+
+bootstrap:
+  dcs:
+    ttl: {{ patroni_ttl }}
+    loop_wait: {{ patroni_loop_wait }}
+    retry_timeout: {{ patroni_retry_timeout }}
+    maximum_lag_on_failover: {{ patroni_maximum_lag_on_failover }}
+    synchronous_mode: {{ 'true' if patroni_synchronous_mode else 'false' }}
+    synchronous_node_count: {{ patroni_synchronous_node_count }}
+    postgresql:
+      use_pg_rewind: true
+      use_slots: true
+      parameters:
+{{ pat_pg_params | combine(patroni_pg_params_override) | to_nice_yaml(indent=2) | indent(8, true) }}
+  initdb:
+    - encoding: {{ patroni_pg_encoding }}
+    - locale: {{ patroni_pg_locale }}
+    - data-checksums
+
+postgresql:
+  listen: 0.0.0.0:{{ patroni_pg_port }}
+  connect_address: {{ pat_addr }}:{{ patroni_pg_port }}
+  data_dir: {{ patroni_pg_data_dir }}
+  bin_dir: {{ pat_pg_bin_dir }}
+  pgpass: /tmp/pgpass-patroni
+  authentication:
+    superuser:
+      username: postgres
+      password: {{ q(patroni_superuser_password) }}
+    replication:
+      username: replicator
+      password: {{ q(patroni_replication_password) }}
+    rewind:
+      username: rewind_user
+      password: {{ q(patroni_rewind_password) }}
+  parameters:
+    unix_socket_directories: /run/postgresql
+    logging_collector: 'on'
+    log_directory: {{ patroni_pg_log_dir }}
+    log_filename: 'postgresql-%a.log'
+    log_truncate_on_rotation: 'on'
+    log_rotation_age: 1d
+    log_rotation_size: 0
+  pg_hba:
+    - local all all peer
+    - host all all 127.0.0.1/32 scram-sha-256
+    - host all all ::1/128 scram-sha-256
+{% for ip in pat_patroni_ips %}
+    - host replication replicator {{ ip }}/32 scram-sha-256
+    - host all all {{ ip }}/32 scram-sha-256
+{% endfor %}
+{% for c in patroni_allowed_cidrs %}
+    - host all all {{ c }} scram-sha-256
+{% endfor %}
+
+tags:
+  nofailover: false
+  noloadbalance: false
+  clonefrom: false
+  nosync: false

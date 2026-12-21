@@ -1,0 +1,17 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+# try-* does nothing when the unit is not running, so these are safe on the very first run.
+- name: Restart etcd
+  ansible.builtin.command: systemctl try-restart etcd
+  changed_when: true
+
+- name: Reload patroni
+  ansible.builtin.command: systemctl try-reload-or-restart patroni
+  changed_when: true
+
+- name: Reload haproxy
+  ansible.builtin.command: systemctl try-reload-or-restart haproxy
+  changed_when: true

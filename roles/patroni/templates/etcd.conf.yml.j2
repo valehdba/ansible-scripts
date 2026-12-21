@@ -1,0 +1,14 @@
+# Managed by Ansible (role: patroni). No TLS/auth: restrict port access to cluster nodes (done by the firewall tasks).
+name: {{ inventory_hostname }}
+data-dir: {{ patroni_etcd_data_dir }}
+listen-peer-urls: http://{{ pat_addr }}:{{ patroni_etcd_peer_port }}
+listen-client-urls: http://{{ pat_addr }}:{{ patroni_etcd_client_port }},http://127.0.0.1:{{ patroni_etcd_client_port }}
+initial-advertise-peer-urls: http://{{ pat_addr }}:{{ patroni_etcd_peer_port }}
+advertise-client-urls: http://{{ pat_addr }}:{{ patroni_etcd_client_port }}
+initial-cluster-token: {{ patroni_cluster_name }}
+initial-cluster-state: new
+initial-cluster: {% for h in pat_etcd_nodes %}{{ h }}=http://{{ hostvars[h].pat_addr | default(hostvars[h].ansible_host | default(h)) }}:{{ patroni_etcd_peer_port }}{{ ',' if not loop.last else '' }}{% endfor %}
+
+auto-compaction-mode: periodic
+auto-compaction-retention: "1h"
+quota-backend-bytes: 4294967296

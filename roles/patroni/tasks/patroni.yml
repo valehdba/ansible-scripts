@@ -1,0 +1,125 @@
+---
+- name: Is this the first configuration run on this host?
+  ansible.builtin.stat:
+    path: /etc/patroni/patroni.yml
+  register: pat_cfg_stat
+
+- name: Look at the data directory
+  ansible.builtin.find:
+    paths: "{{ patroni_pg_data_dir }}"
+    hidden: true
+    file_type: any
+    excludes: ["lost+found"]
+  register: pat_data_content
+  failed_when: false
+
+- name: Refuse to hijack an existing, unmanaged PostgreSQL data directory
+  ansible.builtin.assert:
+    that: pat_cfg_stat.stat.exists or (pat_data_content.matched | default(0) | int) == 0
+    fail_msg: >-
+      {{ patroni_pg_data_dir }} is not empty and Patroni is not configured on this host yet. Refusing to continue;
+      nothing was changed. Use an empty directory (data is never deleted by this role).
+
+- name: Create PostgreSQL directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ patroni_pg_data_dir | dirname }}", mode: "0750" }
+    - { path: "{{ patroni_pg_data_dir }}", mode: "0700" }
+    - { path: "{{ patroni_pg_log_dir }}", mode: "0750" }
+
+- name: Apply SELinux context to the data directory
+  ansible.builtin.command: "restorecon -R {{ patroni_pg_data_dir | dirname }}"
+  changed_when: false
+  when:
+    - patroni_manage_selinux
+    - ansible_os_family == 'RedHat'
+    - ansible_selinux.status | default('disabled') == 'enabled'
+
+- name: Runtime directory for the PostgreSQL socket (tmpfiles)
+  ansible.builtin.copy:
+    dest: /etc/tmpfiles.d/postgresql-patroni.conf
+    content: |
+      # Managed by Ansible
+      d /run/postgresql 0755 postgres postgres -
+    owner: root
+    group: root
+    mode: "0644"
+  register: pat_tmpfiles
+
+- name: Create the runtime directory now
+  ansible.builtin.command: systemd-tmpfiles --create /etc/tmpfiles.d/postgresql-patroni.conf
+  changed_when: false
+
+- name: Install Patroni into a virtualenv
+  ansible.builtin.pip:
+    name:
+      - "patroni[etcd3]{{ ('==' ~ patroni_version) if patroni_version != '' else '' }}"
+      - psycopg2-binary
+    virtualenv: "{{ patroni_venv }}"
+    virtualenv_command: python3 -m venv
+  notify: Reload patroni
+
+- name: Create Patroni config directory
+  ansible.builtin.file:
+    path: /etc/patroni
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0750"
+
+- name: Render Patroni configuration
+  ansible.builtin.template:
+    src: patroni.yml.j2
+    dest: /etc/patroni/patroni.yml
+    owner: postgres
+    group: postgres
+    mode: "0640"
+    backup: true
+  no_log: true
+  notify: Reload patroni
+
+- name: Install Patroni systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/patroni.service
+    content: |
+      # Managed by Ansible
+      [Unit]
+      Description=Patroni (PostgreSQL high availability)
+      After=network-online.target etcd.service
+      Wants=network-online.target
+
+      [Service]
+      Type=simple
+      User=postgres
+      Group=postgres
+      ExecStart={{ patroni_venv }}/bin/patroni /etc/patroni/patroni.yml
+      ExecReload=/bin/kill -s HUP $MAINPID
+      KillMode=process
+      TimeoutSec=30
+      TimeoutStopSec=120
+      LimitNOFILE={{ patroni_nofile }}
+      Restart=no
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Install patronictl wrapper
+  ansible.builtin.copy:
+    dest: /usr/local/bin/patronictl
+    content: |
+      #!/usr/bin/env bash
+      # Managed by Ansible: run patronictl as the postgres user with this node's config.
+      set -euo pipefail
+      exec sudo -u postgres {{ patroni_venv }}/bin/patronictl -c /etc/patroni/patroni.yml "$@"
+    owner: root
+    group: root
+    mode: "0755"

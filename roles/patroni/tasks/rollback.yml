@@ -1,0 +1,35 @@
+---
+# Reverts configuration/tuning made by this role. NEVER touches PostgreSQL data, etcd data, logs or packages.
+- name: Stop and disable services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: [patroni, haproxy, etcd, patroni-thp]
+  failed_when: false
+
+- name: Remove managed files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/patroni/patroni.yml
+    - /etc/etcd/etcd.conf.yml
+    - /etc/systemd/system/patroni.service
+    - /etc/systemd/system/etcd.service
+    - /etc/systemd/system/patroni-thp.service
+    - /etc/sysctl.d/30-patroni.conf
+    - /etc/security/limits.d/30-patroni.conf
+    - /etc/tmpfiles.d/postgresql-patroni.conf
+    - /usr/local/bin/patronictl
+
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Rollback summary
+  ansible.builtin.debug:
+    msg: >-
+      Rollback done. Left in place: PostgreSQL data ({{ patroni_pg_data_dir }}), etcd data ({{ patroni_etcd_data_dir }}),
+      the Patroni virtualenv, packages, haproxy.cfg (backups next to it), firewall rules. NOTE: the cluster state is still in
+      etcd; wipe it deliberately (patronictl remove) before re-creating a cluster with the same name.

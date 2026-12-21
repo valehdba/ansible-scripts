@@ -1,0 +1,25 @@
+---
+- name: Topology
+  ansible.builtin.set_fact:
+    pat_addr: "{{ patroni_address }}"
+    pat_nodes: "{{ groups['patroni'] | default([]) | sort }}"
+    pat_etcd_nodes: "{{ (groups['etcd'] if (groups['etcd'] | default([]) | length) > 0 else (groups['patroni'] | default([]))) | sort }}"
+
+- name: Roles of this host and derived values
+  ansible.builtin.set_fact:
+    pat_is_patroni: "{{ inventory_hostname in pat_nodes }}"
+    pat_is_etcd: "{{ inventory_hostname in pat_etcd_nodes }}"
+    pat_is_first: "{{ inventory_hostname == (pat_nodes | first | default('')) }}"
+    pat_node_ips: >-
+      {% set o = [] %}{% for h in (pat_nodes + pat_etcd_nodes) | unique %}{% set _ = o.append(hostvars[h].pat_addr | default(hostvars[h].ansible_host | default(h))) %}{% endfor %}{{ o }}
+    pat_etcd_ips: >-
+      {% set o = [] %}{% for h in pat_etcd_nodes %}{% set _ = o.append(hostvars[h].pat_addr | default(hostvars[h].ansible_host | default(h))) %}{% endfor %}{{ o }}
+    pat_patroni_ips: >-
+      {% set o = [] %}{% for h in pat_nodes %}{% set _ = o.append(hostvars[h].pat_addr | default(hostvars[h].ansible_host | default(h))) %}{% endfor %}{{ o }}
+    pat_shared_buffers_mb: "{{ ((ansible_memtotal_mb | int) * 0.25) | int }}"
+    pat_effective_cache_mb: "{{ ((ansible_memtotal_mb | int) * 0.75) | int }}"
+    pat_maint_work_mem_mb: "{{ [((ansible_memtotal_mb | int) / 16) | int, 2048] | min }}"
+
+- name: work_mem
+  ansible.builtin.set_fact:
+    pat_work_mem_mb: "{{ [(((ansible_memtotal_mb | int) - (pat_shared_buffers_mb | int)) / ((patroni_pg_max_connections | int) * 3)) | int, 4] | max }}"

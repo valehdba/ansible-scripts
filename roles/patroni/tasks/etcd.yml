@@ -1,0 +1,81 @@
+---
+# etcd from the official release tarball (checksum verified), identical on every OS.
+- name: Create etcd user
+  ansible.builtin.user:
+    name: etcd
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ patroni_etcd_data_dir }}"
+    create_home: false
+
+- name: Create etcd directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: etcd
+    group: etcd
+    mode: "0700"
+  loop: ["{{ patroni_etcd_data_dir }}"]
+
+- name: Create etcd config directory
+  ansible.builtin.file:
+    path: /etc/etcd
+    state: directory
+    mode: "0755"
+
+- name: Download etcd release
+  ansible.builtin.get_url:
+    url: "https://github.com/etcd-io/etcd/releases/download/v{{ patroni_etcd_version }}/etcd-v{{ patroni_etcd_version }}-linux-{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}.tar.gz"
+    dest: "/opt/etcd-v{{ patroni_etcd_version }}.tar.gz"
+    checksum: "sha256:https://github.com/etcd-io/etcd/releases/download/v{{ patroni_etcd_version }}/SHA256SUMS"
+    mode: "0644"
+
+- name: Unpack etcd
+  ansible.builtin.unarchive:
+    src: "/opt/etcd-v{{ patroni_etcd_version }}.tar.gz"
+    dest: /opt
+    remote_src: true
+    creates: "/opt/etcd-v{{ patroni_etcd_version }}-linux-{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}/etcd"
+
+- name: Link etcd binaries
+  ansible.builtin.file:
+    src: "/opt/etcd-v{{ patroni_etcd_version }}-linux-{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    state: link
+  loop: [etcd, etcdctl]
+  notify: Restart etcd
+
+- name: Render etcd configuration
+  ansible.builtin.template:
+    src: etcd.conf.yml.j2
+    dest: /etc/etcd/etcd.conf.yml
+    owner: root
+    group: etcd
+    mode: "0640"
+    backup: true
+  notify: Restart etcd
+
+- name: Install etcd systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/etcd.service
+    content: |
+      # Managed by Ansible
+      [Unit]
+      Description=etcd key-value store (Patroni DCS)
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=notify
+      User=etcd
+      ExecStart=/usr/local/bin/etcd --config-file /etc/etcd/etcd.conf.yml
+      Restart=on-failure
+      RestartSec=5
+      LimitNOFILE=65536
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd

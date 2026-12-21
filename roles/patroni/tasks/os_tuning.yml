@@ -1,0 +1,73 @@
+---
+- name: Kernel sysctl settings
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value | string }}"
+    sysctl_file: /etc/sysctl.d/30-patroni.conf
+    sysctl_set: true
+    state: present
+    reload: true
+  loop: "{{ pat_sysctl | dict2items }}"
+  vars:
+    pat_sysctl:
+      vm.swappiness: 1
+      vm.overcommit_memory: 2
+      vm.overcommit_ratio: 80
+      vm.dirty_background_bytes: 67108864
+      vm.dirty_bytes: 536870912
+      net.core.somaxconn: 4096
+      net.ipv4.tcp_keepalive_time: 60
+  when: patroni_tune_sysctl and pat_is_patroni
+
+- name: Disable transparent huge pages at boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/patroni-thp.service
+    content: |
+      # Managed by Ansible
+      [Unit]
+      Description=Disable Transparent Huge Pages (PostgreSQL/Patroni)
+      DefaultDependencies=no
+      After=sysinit.target local-fs.target
+      Before=basic.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/sh -c 'echo never > /sys/kernel/mm/transparent_hugepage/enabled; echo never > /sys/kernel/mm/transparent_hugepage/defrag'
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=basic.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  when: patroni_tune_thp
+
+- name: Apply unit changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start THP unit
+  ansible.builtin.systemd:
+    name: patroni-thp.service
+    enabled: true
+    state: started
+  when: patroni_tune_thp
+
+- name: Resource limits for the postgres user
+  ansible.builtin.copy:
+    dest: /etc/security/limits.d/30-patroni.conf
+    content: |
+      # Managed by Ansible
+      postgres soft nofile {{ patroni_nofile }}
+      postgres hard nofile {{ patroni_nofile }}
+    owner: root
+    group: root
+    mode: "0644"
+  when: pat_is_patroni
+
+- name: Time synchronisation (chrony)
+  ansible.builtin.systemd:
+    name: "{{ pat_chrony_service }}"
+    enabled: true
+    state: started
+  when: patroni_manage_chrony

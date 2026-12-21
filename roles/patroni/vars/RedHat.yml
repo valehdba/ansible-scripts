@@ -1,0 +1,7 @@
+---
+pat_pg_bin_dir: "/usr/pgsql-{{ patroni_pg_version }}/bin"
+pat_pg_home: /var/lib/pgsql
+pat_chrony_service: chronyd
+pat_prereq_packages: [chrony, python3, python3-pip, tar, gzip, sudo, "glibc-langpack-{{ patroni_pg_locale.split('_')[0] }}", policycoreutils-python-utils]
+pat_pg_packages: ["postgresql{{ patroni_pg_version }}-server", "postgresql{{ patroni_pg_version }}-contrib"]
+pat_haproxy_selinux: true

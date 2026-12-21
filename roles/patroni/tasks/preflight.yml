@@ -1,0 +1,30 @@
+---
+- name: Assert platform and parameters
+  ansible.builtin.assert:
+    that:
+      - ansible_os_family in ['RedHat', 'Debian']
+      - ansible_architecture in ['x86_64', 'aarch64']
+      - patroni_pg_version | int >= 14
+      - patroni_pg_data_dir is match('^/.+')
+      - patroni_pg_data_dir not in ['/', '/var', '/var/lib']
+      - pat_nodes | length >= 2
+      - (pat_etcd_nodes | length) in [1, 3, 5, 7]
+    fail_msg: >-
+      Need >= 2 hosts in [patroni] (3 recommended), an odd number of etcd hosts (1, 3, 5, 7), PostgreSQL >= 14,
+      a supported OS and an absolute data directory.
+
+- name: Warn about even or single-node etcd
+  ansible.builtin.debug:
+    msg: "etcd has {{ pat_etcd_nodes | length }} member(s): a single member is not fault tolerant; use 3 or 5 for production."
+  when: (pat_etcd_nodes | length) == 1
+
+- name: Assert secrets
+  ansible.builtin.assert:
+    that:
+      - patroni_superuser_password | length >= 16
+      - patroni_replication_password | length >= 16
+      - patroni_rewind_password | length >= 16
+      - patroni_restapi_password | length >= 16
+    fail_msg: "Set patroni_superuser_password, patroni_replication_password, patroni_rewind_password and patroni_restapi_password (>= 16 chars, from Vault)."
+  when: pat_is_patroni
+  no_log: true

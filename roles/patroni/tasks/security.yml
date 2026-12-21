@@ -1,0 +1,80 @@
+---
+- name: Build firewall rule set
+  ansible.builtin.set_fact:
+    pat_fw_rules: >-
+      {{ ([{'port': patroni_pg_port, 'sources': patroni_allowed_cidrs + (pat_patroni_ips | map('regex_replace', '$', '/32') | list)},
+           {'port': patroni_rest_port, 'sources': patroni_allowed_cidrs + (pat_patroni_ips | map('regex_replace', '$', '/32') | list)}]
+          + ([{'port': patroni_haproxy_primary_port, 'sources': patroni_allowed_cidrs},
+              {'port': patroni_haproxy_replica_port, 'sources': patroni_allowed_cidrs}] if patroni_haproxy_enable else [])
+         if pat_is_patroni else [])
+         + ([{'port': patroni_etcd_client_port, 'sources': pat_node_ips | map('regex_replace', '$', '/32') | list},
+             {'port': patroni_etcd_peer_port, 'sources': pat_node_ips | map('regex_replace', '$', '/32') | list}] if pat_is_etcd else []) }}
+
+- name: SELinux (RHEL family)
+  when:
+    - patroni_manage_selinux
+    - ansible_os_family == 'RedHat'
+    - ansible_selinux.status | default('disabled') == 'enabled'
+  block:
+    - name: Label data directory as postgresql_db_t
+      community.general.sefcontext:
+        target: "{{ patroni_pg_data_dir | dirname }}(/.*)?"
+        setype: postgresql_db_t
+        state: present
+      when: pat_is_patroni
+
+    - name: Allow Patroni REST API and etcd ports
+      community.general.seport:
+        ports: "{{ item }}"
+        proto: tcp
+        setype: http_port_t
+        state: present
+      loop: ["{{ patroni_rest_port }}", "{{ patroni_etcd_client_port }}", "{{ patroni_etcd_peer_port }}"]
+
+    - name: Allow HAProxy to connect to any port
+      ansible.posix.seboolean:
+        name: haproxy_connect_any
+        state: true
+        persistent: true
+      when: pat_is_patroni and patroni_haproxy_enable
+
+- name: Firewalld rules (RHEL family)
+  when: patroni_manage_firewall and ansible_os_family == 'RedHat'
+  block:
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Allow cluster ports from allowed sources
+      ansible.posix.firewalld:
+        rich_rule: >-
+          rule family="{{ 'ipv6' if ':' in item.1 else 'ipv4' }}"
+          source address="{{ item.1 }}" port port="{{ item.0.port }}" protocol="tcp" accept
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ pat_fw_rules | subelements('sources') }}"
+      loop_control:
+        label: "{{ item.0.port }} <- {{ item.1 }}"
+      when: ansible_facts.services['firewalld.service'].state | default('stopped') == 'running'
+
+- name: UFW rules (Debian family)
+  when: patroni_manage_firewall and ansible_os_family == 'Debian'
+  block:
+    - name: Check whether ufw is installed and active
+      ansible.builtin.shell: |
+        command -v ufw >/dev/null && ufw status | grep -q '^Status: active'
+      register: pat_ufw_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Allow cluster ports from allowed sources
+      community.general.ufw:
+        rule: allow
+        proto: tcp
+        port: "{{ item.0.port | string }}"
+        src: "{{ item.1 }}"
+      loop: "{{ pat_fw_rules | subelements('sources') }}"
+      loop_control:
+        label: "{{ item.0.port }} <- {{ item.1 }}"
+      when: pat_ufw_active.rc == 0

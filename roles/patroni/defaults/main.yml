@@ -1,0 +1,96 @@
+---
+# ---------------------------------------------------------------------------
+# Cluster
+# ---------------------------------------------------------------------------
+patroni_cluster_name: pgcluster
+patroni_namespace: /service
+patroni_version: ""                  # pip version of Patroni, empty = latest
+patroni_venv: /opt/patroni
+patroni_address: "{{ ansible_default_ipv4.address }}"
+patroni_allowed_cidrs: []            # client CIDRs for PostgreSQL / HAProxy; cluster nodes are added automatically
+
+# ---------------------------------------------------------------------------
+# PostgreSQL
+# ---------------------------------------------------------------------------
+patroni_pg_version: 16               # >= 14
+patroni_pg_data_dir: "/pgdata/{{ patroni_pg_version }}/data"
+patroni_pg_port: 5432
+patroni_pg_encoding: UTF8
+patroni_pg_locale: en_US.UTF-8
+patroni_pg_max_connections: 200
+patroni_pg_params_override: {}       # any postgresql.conf parameter, stored in the DCS at bootstrap
+patroni_pg_log_dir: /var/log/postgresql
+
+# ---------------------------------------------------------------------------
+# Secrets (Vault / extra-vars, never in git). All must be >= 16 characters.
+# ---------------------------------------------------------------------------
+patroni_superuser_password: ""
+patroni_replication_password: ""
+patroni_rewind_password: ""
+patroni_restapi_password: ""
+
+# ---------------------------------------------------------------------------
+# Patroni behaviour (stored in the DCS at bootstrap; change later with `patronictl edit-config`)
+# ---------------------------------------------------------------------------
+patroni_ttl: 30
+patroni_loop_wait: 10
+patroni_retry_timeout: 10
+patroni_maximum_lag_on_failover: 1048576   # bytes; a replica further behind is not promoted
+patroni_synchronous_mode: false            # true = no data loss on failover, writes wait for a synchronous replica
+patroni_synchronous_node_count: 1
+patroni_rest_port: 8008
+
+# ---------------------------------------------------------------------------
+# etcd (DCS)
+# ---------------------------------------------------------------------------
+patroni_etcd_version: "3.5.17"
+patroni_etcd_client_port: 2379
+patroni_etcd_peer_port: 2380
+patroni_etcd_data_dir: /var/lib/etcd
+
+# ---------------------------------------------------------------------------
+# HAProxy (connection routing on every node: 5000 = primary, 5001 = replicas)
+# ---------------------------------------------------------------------------
+patroni_haproxy_enable: true
+patroni_haproxy_primary_port: 5000
+patroni_haproxy_replica_port: 5001
+
+# ---------------------------------------------------------------------------
+# OS tuning
+# ---------------------------------------------------------------------------
+patroni_tune_sysctl: true
+patroni_tune_thp: true
+patroni_nofile: 65536
+patroni_manage_chrony: true
+patroni_manage_firewall: true
+patroni_manage_selinux: true
+
+# ---------------------------------------------------------------------------
+# Default PostgreSQL parameters stored in the DCS at bootstrap (computed from RAM; wins: patroni_pg_params_override)
+# ---------------------------------------------------------------------------
+pat_pg_params:
+  max_connections: "{{ patroni_pg_max_connections }}"
+  shared_buffers: "{{ pat_shared_buffers_mb }}MB"
+  effective_cache_size: "{{ pat_effective_cache_mb }}MB"
+  work_mem: "{{ pat_work_mem_mb }}MB"
+  maintenance_work_mem: "{{ pat_maint_work_mem_mb }}MB"
+  wal_level: replica
+  hot_standby: "on"
+  wal_log_hints: "on"
+  max_wal_senders: 10
+  max_replication_slots: 10
+  max_wal_size: 4GB
+  min_wal_size: 1GB
+  checkpoint_completion_target: 0.9
+  password_encryption: scram-sha-256
+  random_page_cost: 1.1
+  effective_io_concurrency: 200
+  shared_preload_libraries: pg_stat_statements
+  track_io_timing: "on"
+  log_min_duration_statement: 1000
+  log_checkpoints: "on"
+  log_connections: "on"
+  log_disconnections: "on"
+  log_lock_waits: "on"
+  log_temp_files: 0
+  log_line_prefix: "%m [%p] %q%u@%d/%a "

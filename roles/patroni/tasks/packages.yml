@@ -1,0 +1,102 @@
+---
+- name: Refresh apt cache (Debian family)
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == 'Debian'
+
+- name: Install prerequisite packages
+  ansible.builtin.package:
+    name: "{{ pat_prereq_packages }}"
+    state: present
+
+- name: Generate locale (Debian family)
+  community.general.locale_gen:
+    name: "{{ patroni_pg_locale }}"
+    state: present
+  when: ansible_os_family == 'Debian' and pat_is_patroni
+
+- name: PGDG repository and PostgreSQL packages
+  when: pat_is_patroni
+  block:
+    - name: PGDG repository (RHEL family)
+      when: ansible_os_family == 'RedHat'
+      block:
+        - name: Import PGDG GPG key
+          ansible.builtin.rpm_key:
+            key: https://download.postgresql.org/pub/repos/yum/keys/PGDG-RPM-GPG-KEY-RHEL
+            state: present
+
+        - name: Install PGDG repository package
+          ansible.builtin.dnf:
+            name: "https://download.postgresql.org/pub/repos/yum/reporpms/EL-{{ ansible_distribution_major_version }}-{{ ansible_architecture }}/pgdg-redhat-repo-latest.noarch.rpm"
+            state: present
+            disable_gpg_check: true   # bootstrap rpm only; repo packages are GPG-verified (key imported above)
+
+        - name: Disable distro postgresql module stream
+          ansible.builtin.command: dnf -qy module disable postgresql
+          register: pat_module_disable
+          changed_when: "'Disabling' in pat_module_disable.stdout"
+          failed_when: false
+          check_mode: false
+
+    - name: PGDG repository (Debian family)
+      when: ansible_os_family == 'Debian'
+      block:
+        - name: Create keyrings directory
+          ansible.builtin.file:
+            path: /etc/apt/keyrings
+            state: directory
+            mode: "0755"
+
+        - name: Install PGDG signing key
+          ansible.builtin.get_url:
+            url: https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            dest: /etc/apt/keyrings/postgresql.asc
+            mode: "0644"
+
+        - name: Configure PGDG apt repository
+          ansible.builtin.apt_repository:
+            repo: "deb [signed-by=/etc/apt/keyrings/postgresql.asc] https://apt.postgresql.org/pub/repos/apt {{ ansible_distribution_release }}-pgdg main"
+            filename: pgdg
+            state: present
+            update_cache: true
+
+        # Patroni creates and owns the cluster: no automatic 'main' cluster from the package.
+        - name: Create postgresql-common config directory
+          ansible.builtin.file:
+            path: /etc/postgresql-common
+            state: directory
+            mode: "0755"
+
+        - name: Disable automatic main cluster creation
+          ansible.builtin.copy:
+            dest: /etc/postgresql-common/createcluster.conf
+            content: |
+              # Managed by Ansible
+              create_main_cluster = false
+            owner: root
+            group: root
+            mode: "0644"
+
+    - name: Install PostgreSQL {{ patroni_pg_version }}
+      ansible.builtin.package:
+        name: "{{ pat_pg_packages }}"
+        state: present
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    # Patroni starts and stops PostgreSQL itself; a distro-managed unit must never do it.
+    - name: Make sure the distro PostgreSQL unit does not run
+      ansible.builtin.systemd:
+        name: "{{ 'postgresql-' ~ patroni_pg_version if ansible_os_family == 'RedHat' else 'postgresql' }}"
+        state: stopped
+        enabled: false
+      failed_when: false
+      when: not ansible_check_mode
+
+- name: Install HAProxy
+  ansible.builtin.package:
+    name: haproxy
+    state: present
+  when: pat_is_patroni and patroni_haproxy_enable

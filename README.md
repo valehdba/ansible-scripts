@@ -78,3 +78,17 @@ ansible-playbook playbooks/mariadb_install.yml --tags rollback -e mariadb_mode=s
 
 Settings are written only to `NN-ansible-<group>.cnf` drop-ins (packaged config is untouched); overrides go to `99-ansible-overrides.cnf`.
 Variables: `roles/mariadb/defaults/main.yml`. Tags: `packages`, `os_tuning`, `security`, `datadir`, `configure`, `service`, `rollback`.
+
+## Patroni cluster (`roles/patroni`)
+
+n-node PostgreSQL high availability: PostgreSQL (PGDG) + Patroni + etcd (DCS) + optional HAProxy (5000 = primary, 5001 = replicas).
+RHEL family and Debian/Ubuntu. Inventory: `[patroni]` (2+, 3 recommended), optional `[etcd]` (odd; empty = etcd on the Patroni nodes).
+
+```bash
+ansible-playbook playbooks/patroni_install.yml --check --diff -e @secrets.yml
+ansible-playbook playbooks/patroni_install.yml -e @secrets.yml   # Vault: patroni_superuser_password, patroni_replication_password, patroni_rewind_password, patroni_restapi_password
+ansible-playbook playbooks/patroni_install.yml --tags rollback   # data untouched
+```
+
+Use the same OS release on all nodes (physical replication needs identical glibc). Variables: `roles/patroni/defaults/main.yml`.
+Tags: `packages`, `os_tuning`, `security`, `etcd`, `patroni`, `haproxy`, `service`, `rollback`.
