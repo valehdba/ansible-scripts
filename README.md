@@ -1,5 +1,8 @@
 # ansible-scripts
 
+Ansible playbooks and roles for database servers: PostgreSQL, Patroni (PostgreSQL HA), MariaDB/Galera, Redis/Sentinel, ClickHouse.
+**Detailed step-by-step guides: [docs/](docs/README.md)** (start with [Getting started](docs/getting-started.md)).
+
 ## PostgreSQL install (`roles/postgresql`)
 
 Targets RHEL family (8/9) and Debian/Ubuntu, PG >= 14, PGDG repositories.
