@@ -1,4 +1,10 @@
 ---
+- name: Refresh apt cache (Debian family)
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == 'Debian'
+
 - name: Install prerequisite packages
   ansible.builtin.package:
     name: "{{ ch_prereq_packages }}"
@@ -13,7 +19,7 @@
         description: "ClickHouse {{ clickhouse_channel }} repository"
         baseurl: "https://packages.clickhouse.com/rpm/{{ clickhouse_channel }}/"
         gpgkey: "https://packages.clickhouse.com/rpm/{{ clickhouse_channel }}/repodata/repomd.xml.key"
-        gpgcheck: true
+        gpgcheck: false        # ClickHouse RPMs are unsigned; integrity comes from the signed repo metadata
         repo_gpgcheck: true
         enabled: true
 
@@ -47,10 +53,11 @@
     DEBIAN_FRONTEND: noninteractive
   when: ch_is_server
 
-- name: Install ClickHouse Keeper
+# clickhouse-keeper conflicts with clickhouse-server (rpm): hosts that are both use the embedded Keeper.
+- name: Install standalone ClickHouse Keeper (keeper-only hosts)
   ansible.builtin.package:
     name: "clickhouse-keeper{{ (ch_pkg_sep ~ clickhouse_version ~ '*') if clickhouse_version != '' else '' }}"
     state: present
   environment:
     DEBIAN_FRONTEND: noninteractive
-  when: ch_is_keeper
+  when: ch_is_keeper and not ch_is_server

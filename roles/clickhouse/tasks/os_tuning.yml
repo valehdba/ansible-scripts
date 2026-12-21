@@ -43,6 +43,7 @@
     group: root
     mode: "0644"
   notify: Reload systemd
+  when: clickhouse_tune_thp
 
 - name: Apply unit changes now
   ansible.builtin.meta: flush_handlers
@@ -52,6 +53,7 @@
     name: clickhouse-thp.service
     enabled: true
     state: started
+  when: clickhouse_tune_thp
 
 - name: Resource limits for the clickhouse user
   ansible.builtin.copy:

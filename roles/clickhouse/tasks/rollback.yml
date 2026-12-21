@@ -11,7 +11,7 @@
 - name: Find managed config drop-ins
   ansible.builtin.find:
     paths: [/etc/clickhouse-server/config.d, /etc/clickhouse-server/users.d]
-    patterns: ["10-network.xml", "20-paths.xml", "30-logging.xml", "40-performance.xml", "50-cluster.xml", "10-users.xml"]
+    patterns: ["10-network.xml", "20-paths.xml", "30-logging.xml", "40-performance.xml", "50-cluster.xml", "55-keeper-embedded.xml", "10-users.xml"]
   register: ch_managed_files
 
 - name: Remove managed files
@@ -28,7 +28,9 @@
          '/etc/systemd/system/clickhouse-keeper.service.d/10-clickhouse-managed.conf'] }}
 
 - name: Reload systemd and udev
-  ansible.builtin.shell: systemctl daemon-reload && udevadm control --reload
+  ansible.builtin.shell: |
+    systemctl daemon-reload
+    if command -v udevadm >/dev/null 2>&1; then udevadm control --reload; fi
   changed_when: true
 
 - name: Rollback summary

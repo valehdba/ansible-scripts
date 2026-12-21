@@ -7,16 +7,15 @@
     group: postgres
     mode: "{{ '0700' if ansible_os_family == 'RedHat' else '0755' }}"
 
-# initdb ships 'include_dir' commented out on RHEL; this single line is the only change to
-# postgresql.conf (Debian enables conf.d by default, so it is left untouched there).
-- name: Enable conf.d include (RHEL family)
+# 'include_dir' is commented out in the stock postgresql.conf on both OS families (verified on
+# Ubuntu 22.04 / PG16); this single line is the only change made to postgresql.conf.
+- name: Enable conf.d include
   ansible.builtin.lineinfile:
     path: "{{ pg_main_conf }}"
     line: "include_dir = 'conf.d'"
     regexp: "^include_dir\\s*="
     insertafter: EOF
     backup: true
-  when: ansible_os_family == 'RedHat'
   notify: Restart PostgreSQL
 
 - name: Create log directory

@@ -4,7 +4,6 @@
     rd_fw_rules: >-
       {{ ([{'port': redis_port, 'sources': (redis_allowed_cidrs + (rd_node_ips | map('regex_replace', '$', '/32') | list if redis_mode == 'ha' else []))}] if rd_is_server else [])
          + ([{'port': redis_sentinel_port, 'sources': (redis_allowed_cidrs + (rd_node_ips | map('regex_replace', '$', '/32') | list))}] if rd_is_sentinel else []) }}
-  when: redis_manage_firewall
 
 - name: Firewalld rules (RHEL family)
   when: redis_manage_firewall and ansible_os_family == 'RedHat'
@@ -29,7 +28,8 @@
   when: redis_manage_firewall and ansible_os_family == 'Debian'
   block:
     - name: Check whether ufw is installed and active
-      ansible.builtin.shell: command -v ufw >/dev/null && ufw status | grep -q '^Status: active'
+      ansible.builtin.shell: |
+        command -v ufw >/dev/null && ufw status | grep -q '^Status: active'
       register: rd_ufw_active
       changed_when: false
       failed_when: false

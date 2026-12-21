@@ -79,7 +79,9 @@
   failed_when: false
 
 - name: Reload systemd and udev
-  ansible.builtin.shell: systemctl daemon-reload && udevadm control --reload
+  ansible.builtin.shell: |
+    systemctl daemon-reload
+    if command -v udevadm >/dev/null 2>&1; then udevadm control --reload; fi
   changed_when: true
 
 - name: Rollback summary

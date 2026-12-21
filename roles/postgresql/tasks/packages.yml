@@ -1,15 +1,15 @@
 ---
+- name: Install prerequisite packages
+  ansible.builtin.package:
+    name: "{{ pg_prereq_packages }}"
+    state: present
+
 - name: Generate locale (Debian)
   community.general.locale_gen:
     name: "{{ pg_locale }}"
     state: present
   when: ansible_os_family == 'Debian'
   tags: [initdb]
-
-- name: Install prerequisite packages
-  ansible.builtin.package:
-    name: "{{ pg_prereq_packages }}"
-    state: present
 
 - name: Install PostgreSQL {{ pg_version }}
   ansible.builtin.package:

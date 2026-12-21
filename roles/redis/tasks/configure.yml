@@ -43,7 +43,7 @@
 - name: Initial replication topology (replicas only, first run)
   ansible.builtin.lineinfile:
     path: /etc/redis/redis.conf
-    line: "replicaof {{ hostvars[rd_initial_master].rd_addr }} {{ redis_port }}"
+    line: "replicaof {{ (hostvars[rd_initial_master].rd_addr | default(hostvars[rd_initial_master].ansible_host | default(rd_initial_master))) }} {{ redis_port }}"
     regexp: "^replicaof "
     insertafter: EOF
   when:

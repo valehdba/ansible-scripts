@@ -39,6 +39,7 @@
     group: root
     mode: "0644"
   notify: Reload systemd
+  when: redis_tune_thp
 
 - name: Apply unit changes now
   ansible.builtin.meta: flush_handlers
@@ -48,6 +49,7 @@
     name: redis-thp.service
     enabled: true
     state: started
+  when: redis_tune_thp
 
 - name: Resource limits for the redis user
   ansible.builtin.copy:

@@ -3,7 +3,7 @@
     <zookeeper>
 {% for k in ch_keeper_nodes %}
         <node>
-            <host>{{ hostvars[k].ch_addr }}</host>
+            <host>{{ (hostvars[k].ch_addr | default(hostvars[k].ansible_host | default(k))) }}</host>
             <port>{{ clickhouse_keeper_port }}</port>
         </node>
 {% endfor %}
@@ -34,7 +34,7 @@
                 <internal_replication>true</internal_replication>
 {% for h in shard %}
                 <replica>
-                    <host>{{ hostvars[h].ch_addr }}</host>
+                    <host>{{ (hostvars[h].ch_addr | default(hostvars[h].ansible_host | default(h))) }}</host>
                     <port>{{ clickhouse_tcp_port }}</port>
                 </replica>
 {% endfor %}

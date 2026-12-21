@@ -2,29 +2,13 @@
 - name: Apply pending config/unit handlers
   ansible.builtin.meta: flush_handlers
 
-- name: Enable and start ClickHouse Keeper
+- name: Enable and start standalone ClickHouse Keeper (keeper-only hosts)
   ansible.builtin.systemd:
     name: clickhouse-keeper
     enabled: true
     state: started
     daemon_reload: true
-  when: ch_is_keeper
-
-- name: Wait for Keeper port
-  ansible.builtin.wait_for:
-    port: "{{ clickhouse_keeper_port }}"
-    host: "{{ ch_addr }}"
-    timeout: 120
-  when: ch_is_keeper and not ansible_check_mode
-
-# Servers start only after ALL keepers had the chance to start (quorum).
-- name: Wait until every Keeper node is reachable
-  ansible.builtin.wait_for:
-    port: "{{ clickhouse_keeper_port }}"
-    host: "{{ hostvars[item].ch_addr }}"
-    timeout: 180
-  loop: "{{ ch_keeper_nodes }}"
-  when: ch_is_server and clickhouse_mode == 'ha' and not ansible_check_mode
+  when: ch_is_keeper and not ch_is_server
 
 - name: Enable and start ClickHouse server
   ansible.builtin.systemd:
@@ -33,6 +17,15 @@
     state: started
     daemon_reload: true
   when: ch_is_server
+
+# Embedded Keepers listen only once their server is up, so wait for the whole quorum after all starts.
+- name: Wait until every Keeper node is reachable
+  ansible.builtin.wait_for:
+    port: "{{ clickhouse_keeper_port }}"
+    host: "{{ (hostvars[item].ch_addr | default(hostvars[item].ansible_host | default(item))) }}"
+    timeout: 180
+  loop: "{{ ch_keeper_nodes }}"
+  when: clickhouse_mode == 'ha' and (ch_is_server or ch_is_keeper) and not ansible_check_mode
 
 - name: Verification
   when: ch_is_server and not ansible_check_mode

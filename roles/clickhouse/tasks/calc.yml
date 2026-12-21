@@ -11,8 +11,7 @@
   ansible.builtin.set_fact:
     ch_rps: "{{ (clickhouse_replicas_per_shard | int) if (clickhouse_replicas_per_shard | int) > 0 else (ch_data_nodes | length) }}"
     ch_node_ips: >-
-      {{ (ch_data_nodes + ch_keeper_nodes) | unique
-         | map('extract', hostvars, 'ch_addr') | list }}
+      {% set o = [] %}{% for h in (ch_data_nodes + ch_keeper_nodes) | unique %}{% set _ = o.append(hostvars[h].ch_addr | default(hostvars[h].ansible_host | default(h))) %}{% endfor %}{{ o }}
     ch_mark_cache: >-
       {{ (clickhouse_mark_cache_bytes | int) if (clickhouse_mark_cache_bytes | int) > 0
          else [5368709120, ((ansible_memtotal_mb | int) * 1048576 * 0.05) | int] | min }}

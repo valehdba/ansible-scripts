@@ -4,7 +4,8 @@
     daemon_reload: true
 
 - name: Reload udev
-  ansible.builtin.shell: udevadm control --reload && udevadm trigger --subsystem-match=block --action=change
+  ansible.builtin.shell: |
+    if command -v udevadm >/dev/null 2>&1; then udevadm control --reload && udevadm trigger --subsystem-match=block --action=change; fi
   changed_when: true
 
 # Also covers the first install: packages may start the server with packaged defaults,

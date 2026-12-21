@@ -10,7 +10,6 @@
           ) if ch_is_server else [])
          + ([{'port': clickhouse_keeper_port, 'sources': ch_node_ips | map('regex_replace', '$', '/32') | list},
              {'port': clickhouse_keeper_raft_port, 'sources': ch_node_ips | map('regex_replace', '$', '/32') | list}] if ch_is_keeper else []) }}
-  when: clickhouse_manage_firewall
 
 - name: Firewalld rules (RHEL family)
   when: clickhouse_manage_firewall and ansible_os_family == 'RedHat'
@@ -35,7 +34,8 @@
   when: clickhouse_manage_firewall and ansible_os_family == 'Debian'
   block:
     - name: Check whether ufw is installed and active
-      ansible.builtin.shell: command -v ufw >/dev/null && ufw status | grep -q '^Status: active'
+      ansible.builtin.shell: |
+        command -v ufw >/dev/null && ufw status | grep -q '^Status: active'
       register: ch_ufw_active
       changed_when: false
       failed_when: false

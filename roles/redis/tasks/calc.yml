@@ -9,7 +9,8 @@
 
 - name: Topology and sizing
   ansible.builtin.set_fact:
-    rd_node_ips: "{{ (rd_nodes + rd_sentinels) | unique | map('extract', hostvars, 'rd_addr') | list }}"
+    rd_node_ips: >-
+      {% set o = [] %}{% for h in (rd_nodes + rd_sentinels) | unique %}{% set _ = o.append(hostvars[h].rd_addr | default(hostvars[h].ansible_host | default(h))) %}{% endfor %}{{ o }}
     rd_initial_master: "{{ rd_nodes | first | default('') }}"
     rd_maxmemory_mb: >-
       {{ (redis_maxmemory_mb | int) if (redis_maxmemory_mb | int) > 0

@@ -60,7 +60,8 @@
     - pg_allowed_cidrs | length > 0
   block:
     - name: Check whether ufw is installed and active
-      ansible.builtin.shell: command -v ufw >/dev/null && ufw status | grep -q '^Status: active'
+      ansible.builtin.shell: |
+        command -v ufw >/dev/null && ufw status | grep -q '^Status: active'
       register: pg_ufw_active
       changed_when: false
       failed_when: false

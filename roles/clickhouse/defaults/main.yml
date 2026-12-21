@@ -69,6 +69,7 @@ clickhouse_system_logs_disabled: [query_thread_log, opentelemetry_span_log]
 # OS tuning
 # ---------------------------------------------------------------------------
 clickhouse_tune_sysctl: true
+clickhouse_tune_thp: true
 clickhouse_thp_mode: madvise            # madvise | never
 clickhouse_nofile: 262144
 clickhouse_tune_io_scheduler: true

@@ -63,6 +63,7 @@ redis_extra_params: {}               # any redis.conf directive, e.g. {notify-ke
 # OS tuning
 # ---------------------------------------------------------------------------
 redis_tune_sysctl: true
+redis_tune_thp: true
 redis_nofile: 100000
 redis_manage_chrony: true
 redis_manage_firewall: true

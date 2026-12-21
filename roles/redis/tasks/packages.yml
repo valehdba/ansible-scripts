@@ -1,4 +1,10 @@
 ---
+- name: Refresh apt cache (Debian family)
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == 'Debian'
+
 - name: Install prerequisite packages
   ansible.builtin.package:
     name: "{{ redis_prereq_packages }}"
@@ -9,7 +15,7 @@
   block:
     - name: Import Redis GPG key
       ansible.builtin.rpm_key:
-        key: https://packages.redis.io/gpg
+        key: https://packages.redis.io/keys/rpm   # the old /gpg URL is gone and its key was revoked
         state: present
 
     - name: Add Redis yum repository
@@ -18,7 +24,7 @@
         description: Redis
         baseurl: "https://packages.redis.io/rpm/rhel{{ ansible_distribution_major_version }}"
         gpgcheck: true
-        gpgkey: https://packages.redis.io/gpg
+        gpgkey: https://packages.redis.io/keys/rpm
         enabled: true
 
 - name: Official Redis repository (Debian family)
@@ -26,7 +32,7 @@
   block:
     - name: Install Redis signing key
       ansible.builtin.get_url:
-        url: https://packages.redis.io/gpg
+        url: https://packages.redis.io/keys/deb   # the old /gpg URL is gone and its key was revoked
         dest: /usr/share/keyrings/redis-archive-keyring.asc
         mode: "0644"
 
@@ -37,6 +43,8 @@
         state: present
         update_cache: true
 
+# The redis-sentinel binary is shipped by the server package (Debian: symlink to redis-server),
+# so every Sentinel host needs it too.
 - name: Install Redis server packages
   ansible.builtin.package:
     name: "{{ redis_server_packages | map('regex_replace', '$', rd_pin) | list }}"
@@ -45,7 +53,7 @@
     rd_pin: "{{ (redis_pkg_sep ~ redis_version ~ '*') if redis_version != '' else '' }}"
   environment:
     DEBIAN_FRONTEND: noninteractive
-  when: rd_is_server
+  when: rd_is_server or rd_is_sentinel
 
 - name: Install Redis Sentinel packages
   ansible.builtin.package:
@@ -55,7 +63,14 @@
     rd_pin: "{{ (redis_pkg_sep ~ redis_version ~ '*') if redis_version != '' else '' }}"
   environment:
     DEBIAN_FRONTEND: noninteractive
-  when: rd_is_sentinel and not rd_is_server
+  when: rd_is_sentinel
+
+- name: Sentinel-only host must not run a data instance
+  ansible.builtin.systemd:
+    name: "{{ redis_service }}"
+    enabled: false
+    state: stopped
+  when: rd_is_sentinel and not rd_is_server and not ansible_check_mode
 
 - name: Detect installed Redis version
   ansible.builtin.command: redis-server --version
@@ -67,3 +82,11 @@
 - name: Set Redis major version (assume 7 when it cannot be detected, e.g. --check)
   ansible.builtin.set_fact:
     rd_ver_major: "{{ (rd_version_out.stdout | regex_search('v=([0-9]+)', '\\1') | first) | int if rd_version_out.rc == 0 and (rd_version_out.stdout | regex_search('v=([0-9]+)')) else 7 }}"
+
+- name: Warn when the official repository did not provide Redis 7+
+  ansible.builtin.debug:
+    msg: >-
+      Redis {{ rd_ver_major }}.x is installed although redis_install_source=official. The official RPM repository may not
+      publish this CPU architecture ({{ ansible_architecture }}), so the distro package was used (hardening directives
+      for Redis 7+ are skipped). Mixed versions inside one HA group are not recommended.
+  when: redis_install_source == 'official' and (rd_ver_major | int) < 7 and not ansible_check_mode

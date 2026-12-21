@@ -42,6 +42,24 @@
   notify: Restart clickhouse-server
   when: clickhouse_mode == 'single'
 
+- name: Render embedded Keeper configuration (host is data node and keeper)
+  ansible.builtin.template:
+    src: 55-keeper-embedded.xml.j2
+    dest: /etc/clickhouse-server/config.d/55-keeper-embedded.xml
+    owner: clickhouse
+    group: clickhouse
+    mode: "0640"
+    backup: true
+  notify: Restart clickhouse-server
+  when: ch_is_keeper
+
+- name: Remove embedded Keeper configuration when host is not a keeper
+  ansible.builtin.file:
+    path: /etc/clickhouse-server/config.d/55-keeper-embedded.xml
+    state: absent
+  notify: Restart clickhouse-server
+  when: not ch_is_keeper
+
 - name: Render users.d drop-in
   ansible.builtin.template:
     src: 10-users.xml.j2

@@ -21,7 +21,7 @@ ansible-playbook playbooks/postgresql_install.yml --tags rollback
 ```
 
 All variables are documented in `roles/postgresql/defaults/main.yml`.
-Override any parameter with `pg_params_override` (written to `conf.d/99-ansible-overrides.conf`); defaults live in `pg_param_groups` (one `conf.d/NN-ansible-<group>.conf` each). `postgresql.conf` is not edited, except one `include_dir` line on RHEL.
+Override any parameter with `pg_params_override` (written to `conf.d/99-ansible-overrides.conf`); defaults live in `pg_param_groups` (one `conf.d/NN-ansible-<group>.conf` each). `postgresql.conf` is not edited, except one `include_dir` line.
 Hostname (opt-in): `-e pg_manage_hostname=true -e pg_hostname=pg-dev-01 -e pg_domain=postgresql.az`; extra peers via `pg_hosts_entries`.
 Tags: `hostname`, `env`, `aliases`, `os_tuning`, `security`, `initdb`, `configure`, `service`, `ops`, `rollback`.
 
