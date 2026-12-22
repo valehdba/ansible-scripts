@@ -1,0 +1,86 @@
+---
+# Removes configuration, schedule and archive settings. NEVER touches the repository (backups and archived WAL) or PostgreSQL data.
+- name: Remove cron, script, log rotation
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/cron.d/pgbackrest
+    - /usr/local/bin/pgbackrest-scheduled
+    - /etc/logrotate.d/pgbackrest
+
+- name: Standalone - remove the archiving drop-in
+  when: pgbackrest_mode == 'standalone'
+  block:
+    - name: Remove drop-in
+      ansible.builtin.file:
+        path: "{{ pbr_pg_confd_dir }}/97-ansible-pgbackrest.conf"
+        state: absent
+      register: pbr_rb_dropin
+
+    # With archive_mode=on and no archive_command PostgreSQL would keep every WAL file: restart to switch archiving off.
+    - name: Restart PostgreSQL so archive_mode returns to its default
+      ansible.builtin.systemd:
+        name: "{{ pbr_pg_service }}"
+        state: restarted
+      when: pbr_rb_dropin.changed and pgbackrest_allow_restart
+
+    - name: Warn when no restart was done
+      ansible.builtin.debug:
+        msg: "archive_mode is still on and archive_command is gone: restart PostgreSQL soon, or WAL files pile up in pg_wal."
+      when: pbr_rb_dropin.changed and not pgbackrest_allow_restart
+
+- name: Patroni - remove the archiving settings from the DCS (once)
+  when: pgbackrest_mode == 'patroni' and pbr_nodes | first == inventory_hostname
+  block:
+    - name: Remove archive settings
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/patronictl
+          - edit-config
+          - --force
+          - -s
+          - postgresql.parameters.archive_mode=null
+          - -s
+          - postgresql.parameters.archive_command=null
+          - -s
+          - postgresql.parameters.archive_timeout=null
+      changed_when: true
+      failed_when: false
+
+    - name: Wait until Patroni flags the pending restart
+      ansible.builtin.command: /usr/local/bin/patronictl list -f json
+      register: pbr_pending
+      changed_when: false
+      retries: 12
+      delay: 5
+      until: pbr_pending.rc == 0 and (pbr_pending.stdout | from_json | selectattr('Pending restart', 'defined') | list | length) > 0
+      failed_when: false
+      when: pgbackrest_allow_restart
+
+    - name: Restart pending members
+      ansible.builtin.command: /usr/local/bin/patronictl restart {{ pgbackrest_patroni_cluster | default(pgbackrest_stanza) }} --pending --force
+      changed_when: true
+      failed_when: false
+      when: pgbackrest_allow_restart
+
+- name: Remove pgbackrest.conf (a backup copy is kept)
+  ansible.builtin.copy:
+    src: "{{ pbr_conf_file }}"
+    dest: "{{ pbr_conf_file }}.removed-by-rollback"
+    remote_src: true
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  failed_when: false
+
+- name: Delete pgbackrest.conf
+  ansible.builtin.file:
+    path: "{{ pbr_conf_file }}"
+    state: absent
+
+- name: Rollback summary
+  ansible.builtin.debug:
+    msg: >-
+      Rollback done. Left in place: the repository ({{ pgbackrest_repo_type }} {{ pgbackrest_repo_path }}) with all backups and WAL,
+      PostgreSQL data, the pgbackrest package and logs. The old pgbackrest.conf is saved as {{ pbr_conf_file }}.removed-by-rollback.

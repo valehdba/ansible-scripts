@@ -1,0 +1,14 @@
+---
+- name: Refresh apt cache (Debian family)
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == 'Debian'
+
+# pgbackrest comes from the PGDG repository that postgresql_install.yml / patroni_install.yml already set up.
+- name: Install pgBackRest
+  ansible.builtin.package:
+    name: "{{ pbr_packages }}"
+    state: present
+  environment:
+    DEBIAN_FRONTEND: noninteractive

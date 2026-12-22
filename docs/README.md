@@ -6,6 +6,7 @@ Plain-language guides for every playbook in this repository. **Azərbaycan dilin
 |---|---|
 | [Getting started](getting-started.md) | One-time setup: Ansible, inventory, SSH, secrets, how a run works. **Read this first.** |
 | [PostgreSQL (single)](postgresql.md) | One PostgreSQL server with tuning, `conf.d` drop-ins, extensions, aliases. |
+| [pgBackRest backups](pgbackrest.md) | Backups, WAL archiving and point-in-time recovery for PostgreSQL / Patroni. |
 | [Patroni cluster](patroni.md) | PostgreSQL high availability with n nodes (Patroni + etcd + HAProxy). |
 | [MariaDB](mariadb.md) | One MariaDB server, or a 3+ node Galera cluster. |
 | [Redis](redis.md) | One Redis server, or replication + Sentinel failover. |
@@ -18,6 +19,7 @@ Plain-language guides for every playbook in this repository. **Azərbaycan dilin
 | I want... | Use |
 |---|---|
 | One PostgreSQL server | `playbooks/postgresql_install.yml` |
+| Backups and point-in-time recovery for PostgreSQL | `playbooks/pgbackrest_install.yml` |
 | PostgreSQL that survives a server crash (automatic failover) | `playbooks/patroni_install.yml` |
 | MariaDB, one server or Galera cluster | `playbooks/mariadb_install.yml` |
 | Redis, one server or with Sentinel failover | `playbooks/redis_install.yml` |

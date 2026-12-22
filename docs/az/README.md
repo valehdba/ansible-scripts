@@ -6,6 +6,7 @@ Bu repozitoriyadakı hər playbook üçün sadə dildə bələdçilər. İngilis
 |---|---|
 | [Başlanğıc](getting-started.md) | Bir dəfəlik hazırlıq: Ansible, inventory, SSH, parollar, işləmə qaydası. **Əvvəlcə bunu oxuyun.** |
 | [PostgreSQL (tək server)](postgresql.md) | Tuning, `conf.d`, extension-lar və alias-larla bir PostgreSQL server. |
+| [pgBackRest ehtiyat nüsxələri](pgbackrest.md) | PostgreSQL / Patroni üçün backup, WAL arxivi və point-in-time recovery. |
 | [Patroni klasteri](patroni.md) | n node-lu PostgreSQL yüksək əlçatanlıq (Patroni + etcd + HAProxy). |
 | [MariaDB](mariadb.md) | Tək MariaDB və ya 3+ node-lu Galera klasteri. |
 | [Redis](redis.md) | Tək Redis və ya replikasiya + Sentinel failover. |
@@ -18,6 +19,7 @@ Bu repozitoriyadakı hər playbook üçün sadə dildə bələdçilər. İngilis
 | İstəyirəm... | İstifadə edin |
 |---|---|
 | Tək PostgreSQL server | `playbooks/postgresql_install.yml` |
+| PostgreSQL üçün backup və point-in-time recovery | `playbooks/pgbackrest_install.yml` |
 | Server çöksə avtomatik keçid edən PostgreSQL | `playbooks/patroni_install.yml` |
 | MariaDB, tək və ya Galera | `playbooks/mariadb_install.yml` |
 | Redis, tək və ya Sentinel ilə | `playbooks/redis_install.yml` |

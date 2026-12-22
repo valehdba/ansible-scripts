@@ -1,0 +1,149 @@
+---
+# Which node is the primary? (also used by the stanza tasks)
+- name: Ask PostgreSQL whether it is in recovery
+  ansible.builtin.command: >-
+    {{ pbr_pg_bin_dir }}/psql -h {{ pgbackrest_pg_socket_path }} -p {{ pgbackrest_pg_port }} -d postgres -Atc 'SELECT pg_is_in_recovery()'
+  become_user: postgres
+  register: pbr_recovery
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Reachability and role of this node
+  ansible.builtin.set_fact:
+    pbr_pg_up: "{{ pbr_recovery.rc == 0 }}"
+    pbr_is_primary: "{{ pbr_recovery.rc == 0 and pbr_recovery.stdout | trim == 'f' }}"
+
+- name: PostgreSQL must be running
+  ansible.builtin.assert:
+    that: pbr_pg_up
+    fail_msg: "PostgreSQL does not answer on {{ pgbackrest_pg_socket_path }}:{{ pgbackrest_pg_port }}. Start it (or fix pgbackrest_pg_socket_path / pgbackrest_pg_port)."
+  when: not ansible_check_mode
+
+# ---------------------------------------------------------------------------
+# standalone: a conf.d drop-in
+# ---------------------------------------------------------------------------
+- name: Standalone archiving settings
+  when: pgbackrest_mode == 'standalone'
+  block:
+    - name: Make sure conf.d is included by postgresql.conf
+      ansible.builtin.command: grep -Eq "^\s*include_dir\s*=?\s*'conf.d'" {{ pbr_pg_confd_dir | dirname if ansible_os_family == 'Debian' else pgbackrest_pg_data_dir }}/postgresql.conf
+      register: pbr_include
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Assert the include_dir line exists
+      ansible.builtin.assert:
+        that: pbr_include.rc == 0
+        fail_msg: "postgresql.conf has no include_dir 'conf.d' line. Install PostgreSQL with playbooks/postgresql_install.yml (it adds it) or add the line yourself."
+      when: not ansible_check_mode
+
+    - name: Current archive_mode
+      ansible.builtin.command: >-
+        {{ pbr_pg_bin_dir }}/psql -h {{ pgbackrest_pg_socket_path }} -p {{ pgbackrest_pg_port }} -d postgres -Atc 'SHOW archive_mode'
+      become_user: postgres
+      register: pbr_archive_mode
+      changed_when: false
+      check_mode: false
+
+    - name: Write the archiving drop-in
+      ansible.builtin.copy:
+        dest: "{{ pbr_pg_confd_dir }}/97-ansible-pgbackrest.conf"
+        content: |
+          # Managed by Ansible (role: pgbackrest). Do not edit by hand.
+          archive_mode = on
+          archive_command = '{{ pbr_archive_command }}'
+          archive_timeout = 300
+        owner: postgres
+        group: postgres
+        mode: "0640"
+      register: pbr_dropin
+
+    - name: Restart PostgreSQL (archive_mode was off)
+      ansible.builtin.systemd:
+        name: "{{ pbr_pg_service }}"
+        state: restarted
+      when:
+        - pbr_dropin.changed
+        - pbr_archive_mode.stdout | default('off') | trim == 'off'
+        - pgbackrest_allow_restart
+        - not ansible_check_mode
+
+    - name: Warn when a restart is needed but not allowed
+      ansible.builtin.debug:
+        msg: "archive_mode is still off. Restart PostgreSQL yourself, WAL archiving starts after that."
+      when:
+        - pbr_dropin.changed
+        - pbr_archive_mode.stdout | default('off') | trim == 'off'
+        - not pgbackrest_allow_restart
+
+    - name: Reload PostgreSQL (archive_command changed, archive_mode already on)
+      ansible.builtin.command: >-
+        {{ pbr_pg_bin_dir }}/psql -h {{ pgbackrest_pg_socket_path }} -p {{ pgbackrest_pg_port }} -d postgres -Atc 'SELECT pg_reload_conf()'
+      become_user: postgres
+      changed_when: true
+      when:
+        - pbr_dropin.changed
+        - pbr_archive_mode.stdout | default('off') | trim != 'off'
+        - not ansible_check_mode
+
+# ---------------------------------------------------------------------------
+# patroni: the settings live in the DCS, changed once with patronictl
+# ---------------------------------------------------------------------------
+- name: Patroni archiving settings (once per cluster)
+  when: pgbackrest_mode == 'patroni' and pbr_nodes | first == inventory_hostname and not ansible_check_mode
+  block:
+    - name: Read the cluster configuration from the DCS
+      ansible.builtin.command: /usr/local/bin/patronictl show-config
+      register: pbr_dcs
+      changed_when: false
+
+    - name: Is archiving already configured?
+      ansible.builtin.set_fact:
+        pbr_dcs_ok: >-
+          {{ (pbr_dcs.stdout | from_yaml).postgresql.parameters | default({}) is defined
+             and ((pbr_dcs.stdout | from_yaml).postgresql.parameters | default({})).get('archive_command', '') == pbr_archive_command
+             and ((pbr_dcs.stdout | from_yaml).postgresql.parameters | default({})).get('archive_mode', '') in ['on', True, 'always'] }}
+
+    - name: Set archive_mode and archive_command in the DCS
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/patronictl
+          - edit-config
+          - --force
+          - -s
+          - postgresql.parameters.archive_mode=on
+          - -s
+          - "postgresql.parameters.archive_command={{ pbr_archive_command }}"
+          - -s
+          - postgresql.parameters.archive_timeout=300
+      changed_when: true
+      when: not pbr_dcs_ok | bool
+
+    # Patroni applies a DCS change on its next loop (loop_wait); until then nothing is flagged as pending.
+    - name: Wait until Patroni flags the pending restart
+      ansible.builtin.command: /usr/local/bin/patronictl list -f json
+      register: pbr_pending
+      changed_when: false
+      retries: 12
+      delay: 5
+      until: pbr_pending.rc == 0 and (pbr_pending.stdout | from_json | selectattr('Pending restart', 'defined') | list | length) > 0
+      failed_when: false
+      when: not pbr_dcs_ok | bool and pgbackrest_allow_restart
+
+    - name: Restart members that need it (rolling, one at a time by Patroni)
+      ansible.builtin.command: /usr/local/bin/patronictl restart {{ pgbackrest_patroni_cluster | default(pgbackrest_stanza) }} --pending --force
+      changed_when: true
+      when: not pbr_dcs_ok | bool and pgbackrest_allow_restart
+
+    - name: Wait until the cluster has a primary again
+      ansible.builtin.command: /usr/local/bin/patronictl list -f json
+      register: pbr_plist
+      changed_when: false
+      retries: 30
+      delay: 5
+      until: >-
+        pbr_plist.rc == 0 and (pbr_plist.stdout | from_json | selectattr('Role', 'in', ['Leader', 'Primary']) | list | length) == 1
+        and (pbr_plist.stdout | from_json | rejectattr('State', 'in', ['running', 'streaming']) | list | length) == 0
+      when: not pbr_dcs_ok | bool and pgbackrest_allow_restart

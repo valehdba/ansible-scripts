@@ -1,0 +1,62 @@
+---
+- name: Assert parameters
+  ansible.builtin.assert:
+    that:
+      - ansible_os_family in ['RedHat', 'Debian']
+      - pgbackrest_mode in ['standalone', 'patroni']
+      - pgbackrest_repo_type in ['posix', 's3']
+      - pgbackrest_pg_version | int >= 14
+      - pgbackrest_stanza is match('^[A-Za-z0-9_-]+$')
+      - pgbackrest_repo_path is match('^/.+')
+      - pgbackrest_retention_full | int >= 1
+    fail_msg: "Invalid parameters (mode standalone|patroni, repo type posix|s3, PostgreSQL >= 14, simple stanza name, absolute repo path)."
+
+- name: Assert cipher passphrase strength
+  ansible.builtin.assert:
+    that: pgbackrest_cipher_pass | length >= 16
+    fail_msg: "pgbackrest_cipher_pass must be at least 16 characters (or empty to disable encryption)."
+  when: pbr_cipher
+  no_log: true
+
+- name: Assert S3 settings
+  ansible.builtin.assert:
+    that:
+      - pgbackrest_s3_bucket | length > 0
+      - pgbackrest_s3_endpoint | length > 0
+      - pgbackrest_s3_region | length > 0
+      - pgbackrest_s3_key | length > 0
+      - pgbackrest_s3_key_secret | length > 0
+    fail_msg: "Repository type s3 needs pgbackrest_s3_bucket, _endpoint, _region and the secrets pgbackrest_s3_key / pgbackrest_s3_key_secret."
+  when: pgbackrest_repo_type == 's3'
+  no_log: true
+
+- name: Patroni with a local repository would split the backups over the nodes
+  ansible.builtin.assert:
+    that: pgbackrest_repo_type == 's3' or pgbackrest_repo_shared | bool
+    fail_msg: >-
+      In patroni mode every node must write to the SAME repository, otherwise WAL archives are split across nodes after a failover.
+      Use pgbackrest_repo_type=s3, or a posix path mounted on all nodes (NFS etc.) and set pgbackrest_repo_shared=true.
+  when: pgbackrest_mode == 'patroni'
+
+- name: PostgreSQL binaries must exist
+  ansible.builtin.stat:
+    path: "{{ pbr_pg_bin_dir }}/postgres"
+  register: pbr_pg_bin
+
+- name: Assert PostgreSQL is installed
+  ansible.builtin.assert:
+    that: pbr_pg_bin.stat.exists
+    fail_msg: "{{ pbr_pg_bin_dir }}/postgres not found. Install PostgreSQL {{ pgbackrest_pg_version }} first (postgresql_install.yml or patroni_install.yml)."
+  when: not ansible_check_mode
+
+- name: The patroni helper must exist (patroni mode)
+  ansible.builtin.stat:
+    path: /usr/local/bin/patronictl
+  register: pbr_patronictl
+  when: pgbackrest_mode == 'patroni'
+
+- name: Assert Patroni is installed
+  ansible.builtin.assert:
+    that: pbr_patronictl.stat.exists
+    fail_msg: "/usr/local/bin/patronictl not found. Install the Patroni cluster first (patroni_install.yml)."
+  when: pgbackrest_mode == 'patroni' and not ansible_check_mode

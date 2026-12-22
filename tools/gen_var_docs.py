@@ -15,6 +15,7 @@ ROLES = {
     "clickhouse": "ClickHouse (single or HA)",
     "redis": "Redis (single or Sentinel HA)",
     "patroni": "Patroni cluster (PostgreSQL + etcd + HAProxy)",
+    "pgbackrest": "pgBackRest backups (standalone or Patroni)",
 }
 TOP = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(.*?)\s*(?:#\s*(.*))?$")
 

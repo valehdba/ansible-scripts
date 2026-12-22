@@ -1,0 +1,38 @@
+# Managed by Ansible (role: pgbackrest). Do not edit by hand.
+[global]
+repo1-type={{ pgbackrest_repo_type }}
+repo1-path={{ pgbackrest_repo_path }}
+{% if pgbackrest_repo_type == 's3' %}
+repo1-s3-bucket={{ pgbackrest_s3_bucket }}
+repo1-s3-endpoint={{ pgbackrest_s3_endpoint }}
+repo1-s3-region={{ pgbackrest_s3_region }}
+repo1-s3-uri-style={{ pgbackrest_s3_uri_style }}
+repo1-s3-key={{ pgbackrest_s3_key }}
+repo1-s3-key-secret={{ pgbackrest_s3_key_secret }}
+repo1-storage-verify-tls={{ 'y' if pgbackrest_s3_verify_tls else 'n' }}
+{% endif %}
+{% if pbr_cipher %}
+repo1-cipher-type=aes-256-cbc
+repo1-cipher-pass={{ pgbackrest_cipher_pass }}
+{% endif %}
+repo1-retention-full-type=count
+repo1-retention-full={{ pgbackrest_retention_full }}
+repo1-retention-diff={{ pgbackrest_retention_diff }}
+
+compress-type={{ pgbackrest_compress_type }}
+compress-level={{ pgbackrest_compress_level }}
+process-max={{ pbr_procs }}
+start-fast=y
+archive-async={{ 'y' if pgbackrest_archive_async else 'n' }}
+spool-path={{ pgbackrest_spool_path }}
+{% if pgbackrest_archive_push_queue_max | string | length > 0 %}
+archive-push-queue-max={{ pgbackrest_archive_push_queue_max }}
+{% endif %}
+log-path={{ pgbackrest_log_path }}
+log-level-file={{ pgbackrest_log_level_file }}
+log-level-console=warn
+
+[{{ pgbackrest_stanza }}]
+pg1-path={{ pgbackrest_pg_data_dir }}
+pg1-port={{ pgbackrest_pg_port }}
+pg1-socket-path={{ pgbackrest_pg_socket_path }}

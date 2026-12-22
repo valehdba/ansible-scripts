@@ -1,0 +1,63 @@
+---
+# Wait for the Patroni config change to be applied on every node before the primary is asked to archive.
+- name: Refresh the role of this node
+  ansible.builtin.command: >-
+    {{ pbr_pg_bin_dir }}/psql -h {{ pgbackrest_pg_socket_path }} -p {{ pgbackrest_pg_port }} -d postgres -Atc 'SELECT pg_is_in_recovery()'
+  become_user: postgres
+  register: pbr_recovery2
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Set primary flag
+  ansible.builtin.set_fact:
+    pbr_is_primary: "{{ pbr_recovery2.rc == 0 and pbr_recovery2.stdout | trim == 'f' }}"
+
+- name: Stanza, check and first backup (primary only)
+  when: pbr_is_primary and not ansible_check_mode
+  become_user: postgres
+  block:
+    - name: List stanzas
+      ansible.builtin.command: pgbackrest info --output=json
+      register: pbr_info
+      changed_when: false
+
+    - name: Does this stanza exist?
+      ansible.builtin.set_fact:
+        pbr_stanza_present: "{{ (pbr_info.stdout | from_json | selectattr('name', 'equalto', pgbackrest_stanza) | list | length) > 0 }}"
+
+    - name: Create the stanza
+      ansible.builtin.command: pgbackrest --stanza={{ pgbackrest_stanza }} stanza-create
+      changed_when: true
+      when: not pbr_stanza_present | bool
+
+    - name: Verify configuration and WAL archiving
+      ansible.builtin.command: pgbackrest --stanza={{ pgbackrest_stanza }} check
+      changed_when: false
+      retries: 3
+      delay: 10
+      register: pbr_check
+      until: pbr_check.rc == 0
+
+    - name: Read the backups of the stanza
+      ansible.builtin.command: pgbackrest --stanza={{ pgbackrest_stanza }} info --output=json
+      register: pbr_info2
+      changed_when: false
+
+    - name: First full backup
+      ansible.builtin.command: pgbackrest --stanza={{ pgbackrest_stanza }} --type=full backup
+      async: "{{ pgbackrest_initial_backup_timeout }}"
+      poll: 15
+      changed_when: true
+      when:
+        - pgbackrest_initial_backup
+        - (pbr_info2.stdout | from_json | selectattr('name', 'equalto', pgbackrest_stanza) | map(attribute='backup') | first | default([])) | length == 0
+
+    - name: Show backup summary
+      ansible.builtin.command: pgbackrest --stanza={{ pgbackrest_stanza }} info
+      register: pbr_summary
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ pbr_summary.stdout_lines }}"

@@ -1,0 +1,78 @@
+---
+- name: Create directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ pbr_conf_dir }}", mode: "0750" }
+    - { path: "{{ pgbackrest_log_path }}", mode: "0750" }
+    - { path: "{{ pgbackrest_spool_path }}", mode: "0750" }
+
+- name: Create the local repository directory (posix)
+  ansible.builtin.file:
+    path: "{{ pgbackrest_repo_path }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0750"
+  when: pgbackrest_repo_type == 'posix'
+
+- name: Render pgbackrest.conf
+  ansible.builtin.template:
+    src: pgbackrest.conf.j2
+    dest: "{{ pbr_conf_file }}"
+    owner: postgres
+    group: postgres
+    mode: "0640"
+    backup: true
+  no_log: true
+
+- name: Install the scheduled backup script
+  ansible.builtin.template:
+    src: pgbackrest-scheduled.sh.j2
+    dest: /usr/local/bin/pgbackrest-scheduled
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Cron schedule
+  ansible.builtin.copy:
+    dest: /etc/cron.d/pgbackrest
+    content: |
+      # Managed by Ansible (role: pgbackrest)
+      SHELL=/bin/bash
+      PATH=/usr/local/bin:/usr/bin:/bin
+      {{ pgbackrest_backup_minute }} {{ pgbackrest_backup_hour }} * * {{ pgbackrest_full_dow }} postgres /usr/local/bin/pgbackrest-scheduled full
+      {{ pgbackrest_backup_minute }} {{ pgbackrest_backup_hour }} * * {{ (range(0, 7) | reject('equalto', pgbackrest_full_dow | int) | list) | join(',') }} postgres /usr/local/bin/pgbackrest-scheduled diff
+    owner: root
+    group: root
+    mode: "0644"
+  when: pgbackrest_schedule_enable
+
+- name: Remove the cron schedule when disabled
+  ansible.builtin.file:
+    path: /etc/cron.d/pgbackrest
+    state: absent
+  when: not pgbackrest_schedule_enable
+
+- name: Log rotation
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/pgbackrest
+    content: |
+      # Managed by Ansible (role: pgbackrest)
+      {{ pgbackrest_log_path }}/*.log {
+          daily
+          rotate {{ pgbackrest_logrotate_days }}
+          compress
+          delaycompress
+          missingok
+          notifempty
+          su postgres postgres
+          create 0640 postgres postgres
+      }
+    owner: root
+    group: root
+    mode: "0644"

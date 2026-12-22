@@ -1,0 +1,9 @@
+---
+- name: Derived values
+  ansible.builtin.set_fact:
+    pbr_conf_file: /etc/pgbackrest/pgbackrest.conf
+    pbr_nodes: "{{ groups['pgbackrest'] | sort }}"
+    pbr_cipher: "{{ pgbackrest_cipher_pass | length > 0 }}"
+    pbr_procs: "{{ pgbackrest_process_max | int if (pgbackrest_process_max | int) > 0 else ([[((ansible_processor_vcpus | default(2)) / 2) | int, 1] | max, 4] | min) }}"
+    pbr_archive_command: "pgbackrest --stanza={{ pgbackrest_stanza }} archive-push %p"
+    pbr_restore_command: "pgbackrest --stanza={{ pgbackrest_stanza }} archive-get %f \"%p\""

@@ -1,0 +1,6 @@
+---
+pbr_pg_bin_dir: "/usr/pgsql-{{ pgbackrest_pg_version }}/bin"
+pbr_pg_confd_dir: "{{ pgbackrest_pg_data_dir }}/conf.d"
+pbr_pg_service: "postgresql-{{ pgbackrest_pg_version }}"
+pbr_packages: [pgbackrest, cronie, logrotate]
+pbr_conf_dir: /etc/pgbackrest

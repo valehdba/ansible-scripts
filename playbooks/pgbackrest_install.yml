@@ -1,0 +1,20 @@
+---
+# Install and configure pgBackRest backups for PostgreSQL (RHEL family + Debian/Ubuntu).
+#
+# Inventory group [pgbackrest]: the PostgreSQL hosts to back up.
+#   standalone mode: one or more independent PostgreSQL servers (installed with playbooks/postgresql_install.yml)
+#   patroni mode:    all nodes of ONE Patroni cluster (installed with playbooks/patroni_install.yml)
+#
+#   ansible-playbook playbooks/pgbackrest_install.yml --check --diff -e pgbackrest_pg_version=16
+#   ansible-playbook playbooks/pgbackrest_install.yml -e pgbackrest_pg_version=16 -e @secrets.yml
+#   ansible-playbook playbooks/pgbackrest_install.yml -e pgbackrest_mode=patroni -e pgbackrest_repo_shared=true ...
+# Secrets (Ansible Vault, never commit): pgbackrest_cipher_pass (repo encryption, recommended),
+#   pgbackrest_s3_key and pgbackrest_s3_key_secret (repo type s3)
+# Rollback (removes config, cron and the archive settings; backups in the repository are NOT touched):
+#   ansible-playbook playbooks/pgbackrest_install.yml --tags rollback -e pgbackrest_pg_version=16
+- name: Install pgBackRest
+  hosts: pgbackrest
+  become: true
+  gather_facts: true
+  roles:
+    - role: pgbackrest

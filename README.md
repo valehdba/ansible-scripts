@@ -95,3 +95,12 @@ ansible-playbook playbooks/patroni_install.yml --tags rollback   # data untouche
 
 Use the same OS release on all nodes (physical replication needs identical glibc). Variables: `roles/patroni/defaults/main.yml`.
 Tags: `packages`, `os_tuning`, `security`, `etcd`, `patroni`, `haproxy`, `service`, `rollback`.
+
+## pgBackRest backups (`roles/pgbackrest`)
+
+Backups + continuous WAL archiving for PostgreSQL (standalone or all nodes of a Patroni cluster). Repository: local/shared directory or S3. Encryption, retention, cron schedule (weekly full, daily differential; only a primary backs up). See [docs/pgbackrest.md](docs/pgbackrest.md).
+
+```bash
+ansible-playbook playbooks/pgbackrest_install.yml -e pgbackrest_pg_version=16 -e @secrets.yml   # Vault: pgbackrest_cipher_pass
+ansible-playbook playbooks/pgbackrest_install.yml --tags rollback -e pgbackrest_pg_version=16    # repository untouched
+```

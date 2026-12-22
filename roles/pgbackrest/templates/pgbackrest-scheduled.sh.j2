@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Managed by Ansible (role: pgbackrest). Usage: pgbackrest-scheduled full|diff|incr
+# Runs on every node from cron, but only a PRIMARY takes a backup (replicas exit quietly).
+set -euo pipefail
+
+TYPE="${1:?usage: $0 full|diff|incr}"
+STANZA="{{ pgbackrest_stanza }}"
+PSQL="{{ pbr_pg_bin_dir }}/psql"
+LOG="{{ pgbackrest_log_path }}/scheduled.log"
+
+log() { printf '%s %s\n' "$(date -Is)" "$*" >> "$LOG"; }
+
+exec 9>"/tmp/pgbackrest-scheduled.lock"
+if ! flock -n 9; then
+  log "another backup is still running, skipping ${TYPE}"
+  exit 0
+fi
+
+if ! IN_RECOVERY="$("$PSQL" -h "{{ pgbackrest_pg_socket_path }}" -p "{{ pgbackrest_pg_port }}" -d postgres -Atc 'SELECT pg_is_in_recovery()' 2>>"$LOG")"; then
+  log "PostgreSQL is not reachable, skipping ${TYPE}"
+  exit 1
+fi
+if [[ "$IN_RECOVERY" == "t" ]]; then
+  exit 0
+fi
+
+log "start ${TYPE} backup of stanza ${STANZA}"
+if pgbackrest --stanza="$STANZA" --type="$TYPE" backup >>"$LOG" 2>&1; then
+  log "finished ${TYPE} backup"
+else
+  rc=$?
+  log "FAILED ${TYPE} backup (rc=${rc})"
+  exit "$rc"
+fi
