@@ -1,6 +1,6 @@
 # Documentation
 
-Plain-language guides for every playbook in this repository.
+Plain-language guides for every playbook in this repository. **Azərbaycan dilində: [az/README.md](az/README.md).**
 
 | Start here | What it is for |
 |---|---|
